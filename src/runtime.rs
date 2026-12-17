@@ -17,6 +17,7 @@ use dendro_parse::statement::{
     parse_statements, Attr, CreateTable, Delete, Dialect, Expr, Insert, JoinKind, Module,
     Operation, OrderItem, Query, Script, SelectItem, Stmt, TableRef, Type, Update, ValueDef,
 };
+use dendro_ir::feedback::StatsFreshness;
 use dendro_ir::meta::{
     ColumnDialectAttrs, ColumnMetadata, ConstraintDialectAttrs, ConstraintKind,
     ConstraintMetadata, DuckdbColumnAttrs, DuckdbConstraintAttrs, DuckdbRelationAttrs,
@@ -25,6 +26,9 @@ use dendro_ir::meta::{
     PgConstraintAttrs, PgRelationAttrs, PgSchemaAttrs, RelationDialectAttrs, RelationKind,
     RelationMeta, RelationMetadata, RelationStatistics, SchemaDialectAttrs, SchemaMeta, SqlType,
     SqliteColumnAttrs, SqliteConstraintAttrs, SqliteRelationAttrs, SqliteSchemaAttrs,
+};
+use dendro_ir::observe::{
+    InMemoryObservability, ObservabilityCapabilities, RelationObservation,
 };
 use dendro_ir::wire::{
     days_from_civil, to_text, ColType, ColumnMeta, Output, PrepareMeta,
@@ -210,6 +214,29 @@ impl MemoryDatabase {
         });
         snapshot.relations = relations;
         snapshot
+    }
+
+    /// Runtime observability snapshot (relation row counts/freshness) for
+    /// rewrite/adaptive consumers.
+    pub fn observability_snapshot(&self, dialect: Dialect) -> InMemoryObservability {
+        let guard = lock_catalog(&self.catalog);
+        let mut obs =
+            InMemoryObservability::new().with_capabilities(ObservabilityCapabilities {
+                server_version: Some(format!("dendro-embed-{}", dialect.name())),
+                runtime_relation_stats: true,
+                ..Default::default()
+            });
+        for table in guard.values() {
+            let rows = table.rows.len() as u64;
+            obs.record_relation(RelationObservation {
+                relation: ObjectName::qualified("main", table.name.clone()),
+                estimated_rows: Some(rows),
+                live_rows: Some(rows),
+                stats_freshness: Some(StatsFreshness::new(rows, rows, 0.1)),
+                ..Default::default()
+            });
+        }
+        obs
     }
 }
 

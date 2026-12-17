@@ -251,5 +251,19 @@ fn metadata_snapshot_and_catalog_for_embedded_backends() {
         .unwrap();
         assert_eq!(def.primary_key, vec!["id".to_string()]);
         assert_eq!(def.columns.len(), 3);
+
+        let obs = conn.observability_snapshot();
+        let provider: &dyn dendro_embed::ObservabilityProvider = &obs;
+        assert!(provider.capabilities().runtime_relation_stats);
+        assert_eq!(
+            provider.capabilities().server_version.as_deref(),
+            Some(format!("dendro-embed-{}", backend.name()).as_str())
+        );
+        let orders_key = dendro_embed::ObjectName::qualified("main", "orders");
+        let relation = provider.relation(&orders_key).unwrap();
+        assert_eq!(relation.live_rows, Some(2));
+        assert_eq!(relation.estimated_rows, Some(2));
+        assert!(!provider.stats_stale(&orders_key, 2, 0.1));
+        assert!(provider.stats_stale(&orders_key, 3, 0.1));
     }
 }

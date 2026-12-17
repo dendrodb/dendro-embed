@@ -18,8 +18,13 @@ pub use dendro_ir::wire::{
     ColType, ColumnMeta, Output, OutputSink, PrepareMeta, RecordSet, SqlError, SqlValue,
     WireResult, WireSession,
 };
+pub use dendro_ir::feedback::{FeedbackKey, FeedbackObservation, StatsFreshness};
 pub use dendro_ir::meta::{
     InMemoryMetadataCatalog, MetadataProvider, MetadataSnapshot, ObjectName,
+};
+pub use dendro_ir::observe::{
+    ExecutionProfile, IndexObservation, InMemoryObservability, ObservabilityCapabilities,
+    ObservabilityProvider, OperatorStats, QueryObservation, RelationObservation, RewriteContext,
 };
 pub use dendro_parse::statement::Dialect;
 mod runtime;
@@ -246,6 +251,11 @@ impl Database {
         self.inner.metadata_snapshot(self.backend.dialect())
     }
 
+    /// Runtime observability snapshot (relation row counts/freshness).
+    pub fn observability_snapshot(&self) -> InMemoryObservability {
+        self.inner.observability_snapshot(self.backend.dialect())
+    }
+
     /// Replace the database state and persist it if this database has a path.
     pub fn restore(&self, snapshot: &DatabaseSnapshot) -> WireResult<()> {
         self.inner.load_snapshot(snapshot)?;
@@ -428,6 +438,11 @@ impl Connection {
 
     pub fn metadata_catalog(&self) -> InMemoryMetadataCatalog {
         InMemoryMetadataCatalog::from_snapshot(self.metadata_snapshot())
+    }
+
+    /// Runtime observability snapshot (relation row counts/freshness).
+    pub fn observability_snapshot(&self) -> InMemoryObservability {
+        self.db.observability_snapshot()
     }
 
     pub fn table_names(&self) -> Vec<String> {

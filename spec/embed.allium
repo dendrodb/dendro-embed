@@ -30,6 +30,12 @@ entity EmbedMetadata {
     has_schema: Boolean
 }
 
+entity EmbedObservability {
+    backend: BackendKind
+    relation_count: Integer
+    has_capabilities: Boolean
+}
+
 rule BackendIsSqliteOrDuckdb {
     when: backend: EmbedBackend.created
     ensures: backend.backend = sqlite or backend.backend = duckdb
@@ -58,4 +64,14 @@ rule MetadataMatchesBackend {
 rule MetadataCountsAreNonNegative {
     when: metadata: EmbedMetadata.created
     ensures: metadata.relation_count >= 0 and metadata.has_schema = true
+}
+
+rule ObservabilityMatchesBackend {
+    when: obs: EmbedObservability.created
+    ensures: obs.backend = sqlite or obs.backend = duckdb
+}
+
+rule ObservabilityCountsAreNonNegative {
+    when: obs: EmbedObservability.created
+    ensures: obs.relation_count >= 0 and obs.has_capabilities = true
 }

@@ -13,6 +13,10 @@
   `dendro_ir::meta::MetadataSnapshot`（schema、列类型/可空/默认值/identity、
   PK/UNIQUE 约束与行数统计），`Connection::metadata_catalog` 转为
   `InMemoryMetadataCatalog`，可直接作为 `MetadataProvider` 供校验/改写/优化使用；
+- 运行时观测：`Database::observability_snapshot` / `Connection::observability_snapshot`
+  返回 `InMemoryObservability`（`ObservabilityProvider` 实现），暴露当前 relation 的
+  live/estimated 行数与 `StatsFreshness`、可观测能力与设置，供 `RewriteContext` 的
+  改写/自适应优化路径读取；
 - 可选 JSON 快照持久化（`Database::open` / `Connection::open` + 每次修改自动落盘，
   也可显式 `flush`）；`snapshot`/`restore` 用于诊断与导入导出；
 - 不支持的 SQL 构造显式返回 SQLSTATE `0A000`，不静默降级。
