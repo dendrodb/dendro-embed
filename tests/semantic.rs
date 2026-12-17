@@ -459,3 +459,108 @@ fn semantic_provider_injection_works_for_both_embedded_backends() {
         assert_eq!(rows.get_string(1, 0).as_deref(), Some("OLD-2"), "{backend:?}");
     }
 }
+
+fn two_entity_cost_snapshot() -> SemanticCatalogSnapshot {
+    let entity = |id: &str, fields: Vec<SemanticFieldDef>| EntityDef {
+        id: id.into(),
+        label: None,
+        versioning: RecordVersioning::Latest,
+        extensible: Default::default(),
+        keys: Vec::new(),
+        fields,
+        provenance: Vec::new(),
+    };
+    let binding = |id: &str, target: &str, relation: &str, fields: &[(&str, &str)]| BindingDef {
+        id: id.into(),
+        target: target.into(),
+        scope: BindingScope::default(),
+        relation: relation.into(),
+        joins: BTreeMap::new(),
+        fields: fields
+            .iter()
+            .map(|(field, column)| ((*field).to_string(), binding_field(column)))
+            .collect(),
+        write: None,
+        annotations: BTreeMap::new(),
+        provenance: Vec::new(),
+    };
+    let mut snapshot = SemanticCatalogSnapshot::default();
+    snapshot.scope = "default".into();
+    snapshot.snapshot_id = "snap_cost".into();
+    snapshot.content_hash = "hash_cost".into();
+    snapshot.entities.insert(
+        "sales.big".into(),
+        entity(
+            "sales.big",
+            vec![field("id"), {
+                let mut f = field("small_id");
+                f.type_name = "integer".into();
+                f
+            }],
+        ),
+    );
+    snapshot.entities.insert(
+        "sales.small".into(),
+        entity("sales.small", vec![field("id"), field("name")]),
+    );
+    snapshot.bindings.insert(
+        "b.big".into(),
+        binding(
+            "b.big",
+            "entity:sales.big",
+            "big_orders",
+            &[("id", "id"), ("small_id", "small_id")],
+        ),
+    );
+    snapshot.bindings.insert(
+        "b.small".into(),
+        binding(
+            "b.small",
+            "entity:sales.small",
+            "small_orders",
+            &[("id", "id"), ("name", "name")],
+        ),
+    );
+    snapshot
+}
+
+#[test]
+fn embed_observability_stats_drive_entity_join_cost_rewrite() {
+    for backend in [Backend::Sqlite, Backend::Duckdb] {
+        let provider = Arc::new(MapProvider::new(two_entity_cost_snapshot(), Vec::new()));
+        let db = Database::memory(backend).unwrap();
+        db.set_semantic_provider(provider);
+        let mut conn = db.connect();
+        conn.execute("CREATE TABLE big_orders (id INTEGER PRIMARY KEY, small_id INTEGER)")
+            .unwrap();
+        conn.execute("CREATE TABLE small_orders (id INTEGER PRIMARY KEY, name TEXT)")
+            .unwrap();
+        conn.execute("INSERT INTO small_orders VALUES (1, 'one')")
+            .unwrap();
+        conn.execute(
+            "INSERT INTO big_orders VALUES (1, 1), (2, 1), (3, 1)",
+        )
+        .unwrap();
+
+        let sql = "SELECT sales_big.id, sales_small.id FROM sales_big JOIN sales_small ON sales_big.small_id = sales_small.id ORDER BY sales_big.id";
+        let rewritten = conn
+            .semantic_rewrite_sql(sql)
+            .unwrap_or_else(|error| panic!("{backend:?} rewrite: {error}"));
+        let small_pos = rewritten
+            .find("small_orders")
+            .expect("small relation emitted");
+        let big_pos = rewritten.find("big_orders").expect("big relation emitted");
+        assert!(
+            small_pos < big_pos,
+            "{backend:?}: embedded observability stats should swap smaller entity left: {rewritten}"
+        );
+
+        let rows = conn
+            .query(sql)
+            .unwrap_or_else(|error| panic!("{backend:?} query: {error}"));
+        assert_eq!(rows.row_count(), 3, "{backend:?}");
+        assert_eq!(rows.column_count(), 2, "{backend:?}");
+        assert_eq!(rows.get_i64(0, 0), Some(1), "{backend:?}");
+        assert_eq!(rows.get_i64(2, 0), Some(3), "{backend:?}");
+    }
+}

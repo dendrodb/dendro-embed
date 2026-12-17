@@ -112,3 +112,19 @@ rule PinnedRecordUsesCurrentPolicySnapshot {
     when: record: EmbedPinnedRecord.created
     ensures: record.current_policies_only = true
 }
+
+entity EmbedCostRewrite {
+    backend: BackendKind
+    uses_observability_stats: Boolean
+    physical_first: Boolean
+}
+
+rule EmbedCostRewriteUsesObservabilityStats {
+    when: rewrite: EmbedCostRewrite.created
+    ensures: rewrite.backend = sqlite or rewrite.backend = duckdb
+}
+
+rule EmbedCostRewriteKeepsPhysicalFirst {
+    when: rewrite: EmbedCostRewrite.created
+    ensures: rewrite.uses_observability_stats = true and rewrite.physical_first = true
+}

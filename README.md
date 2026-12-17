@@ -32,6 +32,10 @@
   `Connection::query_pinned(object_id, record_key, sql)` 按该 pin 的不可变历史快照解析
   结构与绑定，policy 始终取当前 active 快照（当前策略覆盖历史读取），hash 不匹配、
   非 pinned 对象、缺失历史快照或缺失 pin 均 fail-closed；
+- Entity/View 统计：`observability_snapshot()` 记录的关系行数/新鲜度在 provider 注入后由
+  `dendro-parse` 语义解析读取（含 `main.<table>` 对无 schema 绑定的唯一匹配），用于
+  最小代价感知 inner-join 左右输入交换；统计缺失/陈旧/不可用/epoch 不一致或 wildcard/
+  outer join 时 fail-closed 保持原计划并保留 `cost.*` provenance；
 - 不支持的 SQL 构造显式返回 SQLSTATE `0A000`，不静默降级。
 
 ```rust
