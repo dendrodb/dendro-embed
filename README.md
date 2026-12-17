@@ -1,0 +1,32 @@
+# dendro-embed
+
+`dendro-embed` 是 dendro 作为**嵌入式数据库**的入口（与 `dendro-gateway` 作为 wire/server 入口并列）。
+
+- 纯 Rust 进程内 API：`Connection::{memory, open}`、`Database::{memory, open, connect}`；
+- 可选 SQL 后端：`Backend::Sqlite`（SQLite 兼容）或 `Backend::Duckdb`（DuckDB 方言，
+  SQLite 超集 + DuckDB 扩展；默认 `Duckdb`）；
+- 复用 IR 对齐的 `dendro-parse` Statement AST、`dendro-ir` 值/列契约与
+  `dendro-session` 会话运行时；
+- 支持 `execute` / `query` / `stream`（`OutputSink` 逐行）/ `prepare` +
+  `execute_prepared`，支持事务；
+- 可选 JSON 快照持久化（`Database::open` / `Connection::open` + 每次修改自动落盘，
+  也可显式 `flush`）；`snapshot`/`restore` 用于诊断与导入导出；
+- 不支持的 SQL 构造显式返回 SQLSTATE `0A000`，不静默降级。
+
+```rust
+use dendro_embed::{Backend, Connection};
+
+let mut conn = Connection::memory(Backend::Duckdb).unwrap();
+conn.execute("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)").unwrap();
+conn.execute("INSERT INTO t VALUES (1, 'one')").unwrap();
+let rs = conn.query("SELECT name FROM t WHERE id = 1").unwrap();
+assert_eq!(rs.get_string(0, 0).as_deref(), Some("one"));
+```
+
+## 边界
+
+- 后端是 dendro 自身的 SQL 方言/运行时（不是外部 libsqlite3 / libduckdb 链接）；
+- 参考会话执行器覆盖常规 DDL/DML/查询/事务/预编译与流式输出；CTE、集合运算、
+  窗口、QUALIFY 等尚未实现的查询特性显式 `0A000`；
+- 持久化为 JSON 快照（原子性/并发/大库性能未按生产存储引擎承诺）；
+- 后端名称/规则由 `spec/embed.allium` 校验。

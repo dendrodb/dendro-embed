@@ -1,0 +1,45 @@
+-- allium: 3
+-- embed.allium
+--
+-- Contract for the embedded database entry (dendro-embed): SQLite and DuckDB
+-- dialect backends over the in-process session runtime.
+
+value BackendKind { kind: sqlite | duckdb }
+value TxnStatus { kind: idle | in_transaction | failed }
+
+entity EmbedBackend {
+    backend: BackendKind
+    dialect: BackendKind
+    in_process: Boolean
+}
+
+entity EmbedConnection {
+    backend: BackendKind
+    txn_status: TxnStatus
+    persisted: Boolean
+}
+
+entity EmbedResult {
+    column_count: Integer
+    row_count: Integer
+}
+
+rule BackendIsSqliteOrDuckdb {
+    when: backend: EmbedBackend.created
+    ensures: backend.backend = sqlite or backend.backend = duckdb
+}
+
+rule BackendDialectMatchesBackend {
+    when: backend: EmbedBackend.created
+    ensures: backend.dialect = backend.backend and backend.in_process = true
+}
+
+rule ConnectionStatusIsValid {
+    when: conn: EmbedConnection.created
+    ensures: conn.txn_status = idle or conn.txn_status = in_transaction or conn.txn_status = failed
+}
+
+rule ResultCountsAreNonNegative {
+    when: result: EmbedResult.created
+    ensures: result.column_count >= 0 and result.row_count >= 0
+}

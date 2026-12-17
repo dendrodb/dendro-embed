@@ -1,0 +1,13 @@
+[package]
+name = "dendro-embed"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+authors = ["dendro contributors"]
+description = "Embedded database entry for dendro (SQLite / DuckDB SQL backends)"
+
+[dependencies]
+dendro-ir = { git = "https://github.com/dendrodb/dendro-ir.git", rev = "0bd82f4408ad4aab402754e83500e04f6c924e1d" }
+dendro-parse = { git = "https://github.com/dendrodb/dendro-parse.git", rev = "f1f31904d852443e7d91e04b0ae95dbbe886a923" }
+dendro-session = { git = "https://github.com/dendrodb/dendro-gateway.git", rev = "d6e966faec1a3057f8106bdfa7e53e19a920585e", package = "dendro-session" }
+serde_json = "1"
