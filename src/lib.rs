@@ -19,10 +19,11 @@ pub use dendro_ir::wire::{
     WireResult, WireSession,
 };
 pub use dendro_parse::statement::Dialect;
-pub use dendro_session::{
+mod runtime;
+pub use runtime::{
     ColumnSnapshot, DatabaseSnapshot, SnapshotType, SnapshotValue, TableSnapshot,
 };
-use dendro_session::{MemoryDatabase, MemorySession};
+use runtime::{MemoryDatabase, MemorySession};
 
 /// Embedded execution backend (SQL dialect profile).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

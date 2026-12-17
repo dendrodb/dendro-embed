@@ -5,8 +5,8 @@
 - 纯 Rust 进程内 API：`Connection::{memory, open}`、`Database::{memory, open, connect}`；
 - 可选 SQL 后端：`Backend::Sqlite`（SQLite 兼容）或 `Backend::Duckdb`（DuckDB 方言，
   SQLite 超集 + DuckDB 扩展；默认 `Duckdb`）；
-- 复用 IR 对齐的 `dendro-parse` Statement AST、`dendro-ir` 值/列契约与
-  `dendro-session` 会话运行时；
+- 复用 IR 对齐的 `dendro-parse` Statement AST 与 `dendro-ir` 值/列契约；
+  嵌入式运行时随本仓自带（`src/runtime.rs`，纯 Rust，不依赖 `dendro-gateway`）；
 - 支持 `execute` / `query` / `stream`（`OutputSink` 逐行）/ `prepare` +
   `execute_prepared`，支持事务；
 - 可选 JSON 快照持久化（`Database::open` / `Connection::open` + 每次修改自动落盘，
