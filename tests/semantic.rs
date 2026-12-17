@@ -91,6 +91,8 @@ fn row_policy(id: &str) -> PolicyDef {
                 { "op": "literal", "value": 42 }
             ]
         }))),
+        mask: None,
+        lane: None,
         extension_id: None,
         provenance: Vec::new(),
     }
@@ -268,6 +270,8 @@ fn pinned_carrier_uses_historical_binding_and_current_policy() {
             effect: PolicyEffect::Allow,
             roles: Vec::new(),
             condition: None,
+            mask: None,
+            lane: None,
             extension_id: None,
             provenance: Vec::new(),
         },
