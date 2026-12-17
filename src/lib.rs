@@ -35,18 +35,15 @@ use runtime::{MemoryDatabase, MemorySession};
 
 /// Embedded execution backend (SQL dialect profile).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Default)]
 pub enum Backend {
     /// SQLite-compatible SQL frontend.
     Sqlite,
     /// DuckDB SQL frontend (SQLite superset + DuckDB extensions).
+    #[default]
     Duckdb,
 }
 
-impl Default for Backend {
-    fn default() -> Self {
-        Backend::Duckdb
-    }
-}
 
 impl Backend {
     pub fn name(self) -> &'static str {

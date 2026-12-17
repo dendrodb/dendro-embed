@@ -2064,7 +2064,7 @@ fn expr_has_aggregate(module: &Module, expr: Expr) -> bool {
         return false;
     };
     if op.name == "std.function"
-        && op_string_attr(op, "name").is_some_and(|name| is_aggregate(name))
+        && op_string_attr(op, "name").is_some_and(is_aggregate)
     {
         return true;
     }
@@ -2284,7 +2284,7 @@ fn eval_order_keys_group(
 // Expression evaluation (IR op interpreter)
 // ---------------------------------------------------------------------------
 
-fn defining_op<'a>(module: &'a Module, value: Expr) -> WireResult<&'a Operation> {
+fn defining_op(module: &Module, value: Expr) -> WireResult<&Operation> {
     let entry = module
         .values
         .get(value.0 as usize)
@@ -2379,7 +2379,7 @@ fn single_field_name(module: &Module, value: Expr) -> Option<String> {
 }
 
 fn decode_hex(hex: &str) -> WireResult<Vec<u8>> {
-    if hex.len() % 2 != 0 {
+    if !hex.len().is_multiple_of(2) {
         return Err(SqlError::invalid_text("odd-length hex literal"));
     }
     let bytes = hex.as_bytes();
