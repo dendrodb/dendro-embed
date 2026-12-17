@@ -216,6 +216,21 @@ fn metadata_snapshot_and_catalog_for_embedded_backends() {
             orders.sources,
             vec![format!("introspect:{}", backend.name())]
         );
+        match backend {
+            Backend::Sqlite => assert!(matches!(
+                orders.relation.dialect,
+                Some(dendro_ir::meta::RelationDialectAttrs::Sqlite(_))
+            )),
+            Backend::Duckdb => assert!(matches!(
+                orders.relation.dialect,
+                Some(dendro_ir::meta::RelationDialectAttrs::Duckdb(_))
+            )),
+        }
+        assert!(matches!(
+            orders.columns[0].dialect,
+            Some(dendro_ir::meta::ColumnDialectAttrs::Sqlite(_))
+                | Some(dendro_ir::meta::ColumnDialectAttrs::Duckdb(_))
+        ));
         let unique = snapshot
             .relations
             .iter()

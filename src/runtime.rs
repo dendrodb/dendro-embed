@@ -18,8 +18,13 @@ use dendro_parse::statement::{
     Operation, OrderItem, Query, Script, SelectItem, Stmt, TableRef, Type, Update, ValueDef,
 };
 use dendro_ir::meta::{
-    ColumnMetadata, ConstraintKind, ConstraintMetadata, MetadataSnapshot, Nullable, ObjectName,
-    RelationKind, RelationMeta, RelationMetadata, RelationStatistics, SchemaMeta, SqlType,
+    ColumnDialectAttrs, ColumnMetadata, ConstraintDialectAttrs, ConstraintKind,
+    ConstraintMetadata, DuckdbColumnAttrs, DuckdbConstraintAttrs, DuckdbRelationAttrs,
+    DuckdbSchemaAttrs, MetadataSnapshot, MysqlColumnAttrs, MysqlConstraintAttrs,
+    MysqlRelationAttrs, MysqlSchemaAttrs, Nullable, ObjectName, PgColumnAttrs,
+    PgConstraintAttrs, PgRelationAttrs, PgSchemaAttrs, RelationDialectAttrs, RelationKind,
+    RelationMeta, RelationMetadata, RelationStatistics, SchemaDialectAttrs, SchemaMeta, SqlType,
+    SqliteColumnAttrs, SqliteConstraintAttrs, SqliteRelationAttrs, SqliteSchemaAttrs,
 };
 use dendro_ir::wire::{
     days_from_civil, to_text, ColType, ColumnMeta, Output, PrepareMeta,
@@ -132,6 +137,7 @@ impl MemoryDatabase {
                     comment: None,
                     hidden: false,
                     primary_key: table.primary_key.contains(&ordinal),
+                    dialect: Some(column_dialect_attrs(dialect)),
                     extra: BTreeMap::new(),
                 })
                 .collect();
@@ -152,6 +158,7 @@ impl MemoryDatabase {
                     enforced: Some(true),
                     validated: Some(true),
                     comment: None,
+                    dialect: Some(constraint_dialect_attrs(dialect)),
                     options: BTreeMap::new(),
                 });
             }
@@ -170,6 +177,7 @@ impl MemoryDatabase {
                     enforced: Some(true),
                     validated: Some(true),
                     comment: None,
+                    dialect: Some(constraint_dialect_attrs(dialect)),
                     options: BTreeMap::new(),
                 });
             }
@@ -179,6 +187,7 @@ impl MemoryDatabase {
                     name: ObjectName::qualified("main", table.name.clone()),
                     kind: RelationKind::Table,
                     row_count_estimate: Some(row_count),
+                    dialect: Some(relation_dialect_attrs(dialect)),
                     ..Default::default()
                 },
                 columns,
@@ -196,10 +205,47 @@ impl MemoryDatabase {
         let mut snapshot = MetadataSnapshot::new(dialect);
         snapshot.schemas.push(SchemaMeta {
             name: "main".to_string(),
+            dialect: Some(schema_dialect_attrs(dialect)),
             ..Default::default()
         });
         snapshot.relations = relations;
         snapshot
+    }
+}
+
+fn schema_dialect_attrs(dialect: Dialect) -> SchemaDialectAttrs {
+    match dialect {
+        Dialect::Pg => SchemaDialectAttrs::Pg(PgSchemaAttrs::default()),
+        Dialect::Mysql => SchemaDialectAttrs::Mysql(MysqlSchemaAttrs::default()),
+        Dialect::Sqlite => SchemaDialectAttrs::Sqlite(SqliteSchemaAttrs::default()),
+        Dialect::Duckdb => SchemaDialectAttrs::Duckdb(DuckdbSchemaAttrs::default()),
+    }
+}
+
+fn relation_dialect_attrs(dialect: Dialect) -> RelationDialectAttrs {
+    match dialect {
+        Dialect::Pg => RelationDialectAttrs::Pg(PgRelationAttrs::default()),
+        Dialect::Mysql => RelationDialectAttrs::Mysql(MysqlRelationAttrs::default()),
+        Dialect::Sqlite => RelationDialectAttrs::Sqlite(SqliteRelationAttrs::default()),
+        Dialect::Duckdb => RelationDialectAttrs::Duckdb(DuckdbRelationAttrs::default()),
+    }
+}
+
+fn column_dialect_attrs(dialect: Dialect) -> ColumnDialectAttrs {
+    match dialect {
+        Dialect::Pg => ColumnDialectAttrs::Pg(PgColumnAttrs::default()),
+        Dialect::Mysql => ColumnDialectAttrs::Mysql(MysqlColumnAttrs::default()),
+        Dialect::Sqlite => ColumnDialectAttrs::Sqlite(SqliteColumnAttrs::default()),
+        Dialect::Duckdb => ColumnDialectAttrs::Duckdb(DuckdbColumnAttrs::default()),
+    }
+}
+
+fn constraint_dialect_attrs(dialect: Dialect) -> ConstraintDialectAttrs {
+    match dialect {
+        Dialect::Pg => ConstraintDialectAttrs::Pg(PgConstraintAttrs::default()),
+        Dialect::Mysql => ConstraintDialectAttrs::Mysql(MysqlConstraintAttrs::default()),
+        Dialect::Sqlite => ConstraintDialectAttrs::Sqlite(SqliteConstraintAttrs::default()),
+        Dialect::Duckdb => ConstraintDialectAttrs::Duckdb(DuckdbConstraintAttrs::default()),
     }
 }
 
