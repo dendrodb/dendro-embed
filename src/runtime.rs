@@ -11,15 +11,16 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
+use dendro_parse::parse_to_ssa;
 use dendro_parse::statement::{
     parse_statements, Attr, CreateTable, Delete, Dialect, Expr, Insert, JoinKind, Module,
     Operation, OrderItem, Query, Script, SelectItem, Stmt, TableRef, Type, Update, ValueDef,
 };
 use dendro_ir::feedback::StatsFreshness;
 use dendro_ir::meta::{
-    ColumnDialectAttrs, ColumnMetadata, ConstraintDialectAttrs, ConstraintKind,
+    ColumnDialectAttrs, ColumnMetadata, ConstraintDialectAttrs, ConstraintKind, InMemoryMetadataCatalog,
     ConstraintMetadata, DuckdbColumnAttrs, DuckdbConstraintAttrs, DuckdbRelationAttrs,
     DuckdbSchemaAttrs, MetadataSnapshot, MysqlColumnAttrs, MysqlConstraintAttrs,
     MysqlRelationAttrs, MysqlSchemaAttrs, Nullable, ObjectName, PgColumnAttrs,
@@ -28,14 +29,19 @@ use dendro_ir::meta::{
     SqliteColumnAttrs, SqliteConstraintAttrs, SqliteRelationAttrs, SqliteSchemaAttrs,
 };
 use dendro_ir::observe::{
-    InMemoryObservability, ObservabilityCapabilities, RelationObservation,
+    InMemoryObservability, ObservabilityCapabilities, RelationObservation, RewriteContext,
 };
+use dendro_ir::semantic::{PinnedRecordVersion, SemanticProvider};
 use dendro_ir::wire::{
     days_from_civil, to_text, ColType, ColumnMeta, Output, PrepareMeta,
     RecordSet, SqlValue, WireResult, WireSession,
 };
 use dendro_ir::wire::{SqlDialect, SqlError};
 use serde::{Deserialize, Serialize};
+
+use crate::semantic::{
+    pin_current_snapshot, transaction_provider_for_snapshot, PinnedVersionStore,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum UnaryOp {
@@ -73,6 +79,12 @@ type Catalog = BTreeMap<String, Table>;
 #[derive(Clone, Default)]
 pub struct MemoryDatabase {
     catalog: Arc<Mutex<Catalog>>,
+    /// Database-default semantic provider; connection-level overrides are
+    /// session-local.  Shared so a `Database::set_semantic_provider` call is
+    /// visible to existing connections that have no override.
+    semantic_provider: Arc<RwLock<Option<Arc<dyn SemanticProvider>>>>,
+    /// Sidecar pinned record/aggregate version carrier shared by connections.
+    pinned_versions: PinnedVersionStore,
 }
 
 impl MemoryDatabase {
@@ -96,6 +108,10 @@ impl MemoryDatabase {
             txn: None,
             txn_failed: false,
             vars: BTreeMap::new(),
+            semantic_provider: self.semantic_provider.clone(),
+            semantic_override: None,
+            pinned_versions: self.pinned_versions.clone(),
+            txn_semantic_snapshot: None,
         }
     }
 
@@ -110,134 +126,185 @@ impl MemoryDatabase {
         guard.values().map(|table| table.name.clone()).collect()
     }
 
+    pub fn set_semantic_provider(&self, provider: Arc<dyn SemanticProvider>) {
+        let mut guard = self
+            .semantic_provider
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = Some(provider);
+    }
+
+    pub fn clear_semantic_provider(&self) {
+        let mut guard = self
+            .semantic_provider
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = None;
+    }
+
+    pub fn semantic_provider(&self) -> Option<Arc<dyn SemanticProvider>> {
+        self.semantic_provider
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    pub fn pinned_versions(&self) -> PinnedVersionStore {
+        self.pinned_versions.clone()
+    }
+
+    pub fn pin_current_snapshot(
+        &self,
+        object_id: &str,
+        record_key: &str,
+    ) -> WireResult<PinnedRecordVersion> {
+        pin_current_snapshot(
+            self.semantic_provider(),
+            &self.pinned_versions,
+            object_id,
+            record_key,
+        )
+    }
+
     /// Unified rich metadata snapshot for the embedded catalog
     /// (`dendro_ir::meta::MetadataSnapshot`) consumed by validation/rewrite/
     /// optimizer and `InMemoryMetadataCatalog`.
     pub fn metadata_snapshot(&self, dialect: Dialect) -> MetadataSnapshot {
         let guard = lock_catalog(&self.catalog);
-        let mut relations = Vec::new();
-        for table in guard.values() {
-            let columns: Vec<ColumnMetadata> = table
-                .columns
-                .iter()
-                .enumerate()
-                .map(|(ordinal, column)| ColumnMetadata {
-                    name: column.name.clone(),
-                    ordinal: ordinal as u32,
-                    data_type: snapshot_type_to_sql(column.ty),
-                    raw_type: String::new(),
-                    nullable: if column.nullable {
-                        Nullable::Yes
-                    } else {
-                        Nullable::No
-                    },
-                    default: column.default.as_ref().and_then(default_sql_text),
-                    generated: false,
-                    generation_expression: None,
-                    identity: None,
-                    auto_increment: column.auto_increment,
-                    collation: None,
-                    charset: None,
-                    comment: None,
-                    hidden: false,
-                    primary_key: table.primary_key.contains(&ordinal),
-                    dialect: Some(column_dialect_attrs(dialect)),
-                    extra: BTreeMap::new(),
-                })
-                .collect();
-            let mut constraints = Vec::new();
-            if !table.primary_key.is_empty() {
-                constraints.push(ConstraintMetadata {
-                    name: Some(format!("{}_pkey", table.name)),
-                    kind: ConstraintKind::PrimaryKey,
-                    columns: table
-                        .primary_key
-                        .iter()
-                        .filter_map(|&i| table.columns.get(i).map(|c| c.name.clone()))
-                        .collect(),
-                    referenced: None,
-                    expression: None,
-                    deferrable: false,
-                    initially_deferred: false,
-                    enforced: Some(true),
-                    validated: Some(true),
-                    comment: None,
-                    dialect: Some(constraint_dialect_attrs(dialect)),
-                    options: BTreeMap::new(),
-                });
-            }
-            for (index, key) in table.unique_keys.iter().enumerate() {
-                constraints.push(ConstraintMetadata {
-                    name: Some(format!("{}_key_{}", table.name, index + 1)),
-                    kind: ConstraintKind::Unique,
-                    columns: key
-                        .iter()
-                        .filter_map(|&i| table.columns.get(i).map(|c| c.name.clone()))
-                        .collect(),
-                    referenced: None,
-                    expression: None,
-                    deferrable: false,
-                    initially_deferred: false,
-                    enforced: Some(true),
-                    validated: Some(true),
-                    comment: None,
-                    dialect: Some(constraint_dialect_attrs(dialect)),
-                    options: BTreeMap::new(),
-                });
-            }
-            let row_count = table.rows.len() as u64;
-            relations.push(RelationMetadata {
-                relation: RelationMeta {
-                    name: ObjectName::qualified("main", table.name.clone()),
-                    kind: RelationKind::Table,
-                    row_count_estimate: Some(row_count),
-                    dialect: Some(relation_dialect_attrs(dialect)),
-                    ..Default::default()
-                },
-                columns,
-                constraints,
-                indexes: Vec::new(),
-                triggers: Vec::new(),
-                statistics: Some(RelationStatistics {
-                    row_count: Some(row_count),
-                    ..Default::default()
-                }),
-                sources: vec![format!("introspect:{}", dialect.name())],
-                options: BTreeMap::new(),
-            });
-        }
-        let mut snapshot = MetadataSnapshot::new(dialect);
-        snapshot.schemas.push(SchemaMeta {
-            name: "main".to_string(),
-            dialect: Some(schema_dialect_attrs(dialect)),
-            ..Default::default()
-        });
-        snapshot.relations = relations;
-        snapshot
+        metadata_snapshot_from_catalog(&guard, dialect)
     }
 
     /// Runtime observability snapshot (relation row counts/freshness) for
     /// rewrite/adaptive consumers.
     pub fn observability_snapshot(&self, dialect: Dialect) -> InMemoryObservability {
         let guard = lock_catalog(&self.catalog);
-        let mut obs =
-            InMemoryObservability::new().with_capabilities(ObservabilityCapabilities {
-                server_version: Some(format!("dendro-embed-{}", dialect.name())),
-                runtime_relation_stats: true,
-                ..Default::default()
-            });
-        for table in guard.values() {
-            let rows = table.rows.len() as u64;
-            obs.record_relation(RelationObservation {
-                relation: ObjectName::qualified("main", table.name.clone()),
-                estimated_rows: Some(rows),
-                live_rows: Some(rows),
-                stats_freshness: Some(StatsFreshness::new(rows, rows, 0.1)),
-                ..Default::default()
+        observability_snapshot_from_catalog(&guard, dialect)
+    }
+}
+
+fn metadata_snapshot_from_catalog(catalog: &Catalog, dialect: Dialect) -> MetadataSnapshot {
+    let mut relations = Vec::new();
+    for table in catalog.values() {
+        let columns: Vec<ColumnMetadata> = table
+            .columns
+            .iter()
+            .enumerate()
+            .map(|(ordinal, column)| ColumnMetadata {
+                name: column.name.clone(),
+                ordinal: ordinal as u32,
+                data_type: snapshot_type_to_sql(column.ty),
+                raw_type: String::new(),
+                nullable: if column.nullable {
+                    Nullable::Yes
+                } else {
+                    Nullable::No
+                },
+                default: column.default.as_ref().and_then(default_sql_text),
+                generated: false,
+                generation_expression: None,
+                identity: None,
+                auto_increment: column.auto_increment,
+                collation: None,
+                charset: None,
+                comment: None,
+                hidden: false,
+                primary_key: table.primary_key.contains(&ordinal),
+                dialect: Some(column_dialect_attrs(dialect)),
+                extra: BTreeMap::new(),
+            })
+            .collect();
+        let mut constraints = Vec::new();
+        if !table.primary_key.is_empty() {
+            constraints.push(ConstraintMetadata {
+                name: Some(format!("{}_pkey", table.name)),
+                kind: ConstraintKind::PrimaryKey,
+                columns: table
+                    .primary_key
+                    .iter()
+                    .filter_map(|&i| table.columns.get(i).map(|c| c.name.clone()))
+                    .collect(),
+                referenced: None,
+                expression: None,
+                deferrable: false,
+                initially_deferred: false,
+                enforced: Some(true),
+                validated: Some(true),
+                comment: None,
+                dialect: Some(constraint_dialect_attrs(dialect)),
+                options: BTreeMap::new(),
             });
         }
-        obs
+        for (index, key) in table.unique_keys.iter().enumerate() {
+            constraints.push(ConstraintMetadata {
+                name: Some(format!("{}_key_{}", table.name, index + 1)),
+                kind: ConstraintKind::Unique,
+                columns: key
+                    .iter()
+                    .filter_map(|&i| table.columns.get(i).map(|c| c.name.clone()))
+                    .collect(),
+                referenced: None,
+                expression: None,
+                deferrable: false,
+                initially_deferred: false,
+                enforced: Some(true),
+                validated: Some(true),
+                comment: None,
+                dialect: Some(constraint_dialect_attrs(dialect)),
+                options: BTreeMap::new(),
+            });
+        }
+        let row_count = table.rows.len() as u64;
+        relations.push(RelationMetadata {
+            relation: RelationMeta {
+                name: ObjectName::qualified("main", table.name.clone()),
+                kind: RelationKind::Table,
+                row_count_estimate: Some(row_count),
+                dialect: Some(relation_dialect_attrs(dialect)),
+                ..Default::default()
+            },
+            columns,
+            constraints,
+            indexes: Vec::new(),
+            triggers: Vec::new(),
+            statistics: Some(RelationStatistics {
+                row_count: Some(row_count),
+                ..Default::default()
+            }),
+            sources: vec![format!("introspect:{}", dialect.name())],
+            options: BTreeMap::new(),
+        });
     }
+    let mut snapshot = MetadataSnapshot::new(dialect);
+    snapshot.schemas.push(SchemaMeta {
+        name: "main".to_string(),
+        dialect: Some(schema_dialect_attrs(dialect)),
+        ..Default::default()
+    });
+    snapshot.relations = relations;
+    snapshot
+}
+
+fn observability_snapshot_from_catalog(
+    catalog: &Catalog,
+    dialect: Dialect,
+) -> InMemoryObservability {
+    let mut obs =
+        InMemoryObservability::new().with_capabilities(ObservabilityCapabilities {
+            server_version: Some(format!("dendro-embed-{}", dialect.name())),
+            runtime_relation_stats: true,
+            ..Default::default()
+        });
+    for table in catalog.values() {
+        let rows = table.rows.len() as u64;
+        obs.record_relation(RelationObservation {
+            relation: ObjectName::qualified("main", table.name.clone()),
+            estimated_rows: Some(rows),
+            live_rows: Some(rows),
+            stats_freshness: Some(StatsFreshness::new(rows, rows, 0.1)),
+            ..Default::default()
+        });
+    }
+    obs
 }
 
 fn schema_dialect_attrs(dialect: Dialect) -> SchemaDialectAttrs {
@@ -373,6 +440,10 @@ pub struct TableSnapshot {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct DatabaseSnapshot {
     pub tables: Vec<TableSnapshot>,
+    /// Sidecar pinned record/aggregate version carrier (independent of table
+    /// columns/schema); absent in legacy snapshots decodes as empty.
+    #[serde(default)]
+    pub pinned_versions: Vec<PinnedRecordVersion>,
 }
 
 fn snapshot_type(ty: ColType) -> SnapshotType {
@@ -458,7 +529,10 @@ impl MemoryDatabase {
                 next_auto: table.next_auto,
             })
             .collect();
-        DatabaseSnapshot { tables }
+        DatabaseSnapshot {
+            tables,
+            pinned_versions: self.pinned_versions.all_versions(),
+        }
     }
 
     /// Replace the catalog contents with a snapshot.
@@ -499,6 +573,11 @@ impl MemoryDatabase {
             validate_table(&table, &rows)?;
             new_catalog.insert(key, table);
         }
+        self.pinned_versions
+            .replace_all(snapshot.pinned_versions.iter().cloned())
+            .map_err(|error| {
+                SqlError::internal(format!("invalid pinned version carrier in snapshot: {}", error.message))
+            })?;
         *lock_catalog(&self.catalog) = new_catalog;
         Ok(())
     }
@@ -588,6 +667,10 @@ pub struct MemorySession {
     txn: Option<Catalog>,
     txn_failed: bool,
     vars: BTreeMap<String, String>,
+    semantic_provider: Arc<RwLock<Option<Arc<dyn SemanticProvider>>>>,
+    semantic_override: Option<Arc<dyn SemanticProvider>>,
+    pinned_versions: PinnedVersionStore,
+    txn_semantic_snapshot: Option<String>,
 }
 
 impl MemorySession {
@@ -606,6 +689,162 @@ impl MemorySession {
 
     pub fn set_parse_dialect(&mut self, dialect: Dialect) {
         self.dialect = dialect;
+    }
+
+    pub fn set_semantic_provider(&mut self, provider: Arc<dyn SemanticProvider>) {
+        self.semantic_override = Some(provider);
+    }
+
+    pub fn clear_semantic_provider(&mut self) {
+        self.semantic_override = None;
+    }
+
+    pub fn semantic_provider(&self) -> Option<Arc<dyn SemanticProvider>> {
+        if let Some(provider) = &self.semantic_override {
+            return Some(provider.clone());
+        }
+        self.semantic_provider
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    pub fn pinned_versions(&self) -> PinnedVersionStore {
+        self.pinned_versions.clone()
+    }
+
+    pub fn pin_current_snapshot(
+        &self,
+        object_id: &str,
+        record_key: &str,
+    ) -> WireResult<PinnedRecordVersion> {
+        pin_current_snapshot(
+            self.semantic_provider(),
+            &self.pinned_versions,
+            object_id,
+            record_key,
+        )
+    }
+
+    fn effective_semantic_provider(
+        &self,
+        base: Option<Arc<dyn SemanticProvider>>,
+    ) -> WireResult<Option<Arc<dyn SemanticProvider>>> {
+        let Some(base) = base else {
+            return Ok(None);
+        };
+        if let Some(snapshot_id) = &self.txn_semantic_snapshot {
+            return Ok(Some(transaction_provider_for_snapshot(base, snapshot_id)?));
+        }
+        Ok(Some(base))
+    }
+
+    fn script_missing_physical(catalog: &Catalog, script: &Script) -> bool {
+        script
+            .statements
+            .iter()
+            .any(|statement| statement_missing_physical(statement, catalog))
+    }
+
+    fn current_script_missing_physical(&self, script: &Script) -> WireResult<bool> {
+        self.with_catalog_ref(|catalog| Ok(Self::script_missing_physical(catalog, script)))
+    }
+
+    fn rewrite_semantic_sql_with_provider(
+        &self,
+        sql: &str,
+        provider: Arc<dyn SemanticProvider>,
+    ) -> WireResult<(Script, String)> {
+        let physical = parse_statements(sql, self.dialect).map_err(parse_error_to_sql)?;
+        if physical.statements.len() != 1 || !matches!(physical.statements[0], Stmt::Query(_)) {
+            return Err(SqlError::not_supported(
+                "semantic resolution in the embedded runtime requires a single SELECT statement",
+            ));
+        }
+        let (metadata, observability) = self.with_catalog_ref(|catalog| {
+            Ok((
+                metadata_snapshot_from_catalog(catalog, self.dialect),
+                observability_snapshot_from_catalog(catalog, self.dialect),
+            ))
+        })?;
+        let meta = InMemoryMetadataCatalog::from_snapshot(metadata);
+        let ctx =
+            RewriteContext::with_observability_and_semantic(&meta, &observability, provider.as_ref());
+        let parsed = parse_to_ssa(sql, self.dialect, self.dialect, Some(&ctx)).map_err(|error| {
+            SqlError::not_supported(format!("semantic lowering failed: {error}"))
+        })?;
+        let emitted = parsed.emit_sql().map_err(|error| {
+            SqlError::not_supported(format!("semantic emit failed: {error}"))
+        })?;
+        let script = parse_statements(&emitted, self.dialect).map_err(|error| {
+            SqlError::not_supported(format!(
+                "semantic emitted SQL is not executable in the embedded runtime: {error}"
+            ))
+        })?;
+        Ok((script, emitted))
+    }
+
+    pub(crate) fn semantic_sql_text(&self, sql: &str) -> WireResult<String> {
+        let physical = parse_statements(sql, self.dialect).map_err(parse_error_to_sql)?;
+        let Some(base) = self.semantic_provider() else {
+            return Ok(sql.to_string());
+        };
+        let provider = self
+            .effective_semantic_provider(Some(base))?
+            .expect("effective provider");
+        if !self.current_script_missing_physical(&physical)? {
+            return Ok(sql.to_string());
+        }
+        let (_, emitted) = self.rewrite_semantic_sql_with_provider(sql, provider)?;
+        Ok(emitted)
+    }
+
+    fn compile_script(
+        &self,
+        sql: &str,
+        forced_provider: Option<Arc<dyn SemanticProvider>>,
+    ) -> WireResult<Script> {
+        let mut script = match parse_statements(sql, self.dialect) {
+            Ok(script) => script,
+            Err(error) => return Err(parse_error_to_sql(error)),
+        };
+        let provider = match forced_provider {
+            Some(provider) => Some(provider),
+            None => self.effective_semantic_provider(self.semantic_provider())?,
+        };
+        if let Some(provider) = provider {
+            if self.current_script_missing_physical(&script)? {
+                let (rewritten, _) = self.rewrite_semantic_sql_with_provider(sql, provider)?;
+                script = rewritten;
+            }
+        }
+        Ok(script)
+    }
+
+    pub(crate) fn exec_with_semantic_provider(
+        &mut self,
+        sql: &str,
+        provider: Arc<dyn SemanticProvider>,
+    ) -> WireResult<Vec<Output>> {
+        self.exec_inner(sql, Some(provider))
+    }
+
+    fn exec_inner(
+        &mut self,
+        sql: &str,
+        forced_provider: Option<Arc<dyn SemanticProvider>>,
+    ) -> WireResult<Vec<Output>> {
+        self.check_cancel()?;
+        let script = match self.compile_script(sql, forced_provider) {
+            Ok(script) => script,
+            Err(error) => {
+                if self.txn.is_some() {
+                    self.txn_failed = true;
+                }
+                return Err(error);
+            }
+        };
+        self.execute_script(&script, &[], &[])
     }
 
     fn check_cancel(&self) -> WireResult<()> {
@@ -734,6 +973,10 @@ impl MemorySession {
                     let snapshot = lock_catalog(&self.catalog).clone();
                     self.txn = Some(snapshot);
                     self.txn_failed = false;
+                    self.txn_semantic_snapshot = self
+                        .semantic_provider()
+                        .and_then(|provider| provider.active_snapshot().ok().flatten())
+                        .map(|snapshot| snapshot.snapshot_id.clone());
                 }
                 Ok(command("BEGIN", 0))
             }
@@ -741,16 +984,19 @@ impl MemorySession {
                 if let Some(txn) = self.txn.take() {
                     if self.txn_failed {
                         self.txn_failed = false;
+                        self.txn_semantic_snapshot = None;
                         return Ok(command("ROLLBACK", 0));
                     }
                     *lock_catalog(&self.catalog) = txn;
                     self.txn_failed = false;
                 }
+                self.txn_semantic_snapshot = None;
                 Ok(command("COMMIT", 0))
             }
             Stmt::Rollback => {
                 self.txn.take();
                 self.txn_failed = false;
+                self.txn_semantic_snapshot = None;
                 Ok(command("ROLLBACK", 0))
             }
             Stmt::Set { name, value } => {
@@ -1217,17 +1463,7 @@ fn default_show_value(name: &str, dialect: Dialect) -> Option<String> {
 
 impl WireSession for MemorySession {
     fn exec(&mut self, sql: &str) -> WireResult<Vec<Output>> {
-        self.check_cancel()?;
-        let script = match parse_statements(sql, self.wire_dialect()) {
-            Ok(script) => script,
-            Err(err) => {
-                if self.txn.is_some() {
-                    self.txn_failed = true;
-                }
-                return Err(parse_error_to_sql(err));
-            }
-        };
-        self.execute_script(&script, &[], &[])
+        self.exec_inner(sql, None)
     }
 
     fn set_dialect(&mut self, dialect: SqlDialect) {
@@ -1246,7 +1482,7 @@ impl WireSession for MemorySession {
     }
 
     fn prepare(&mut self, name: &str, sql: &str, hint: &[ColType]) -> WireResult<PrepareMeta> {
-        let script = parse_statements(sql, self.wire_dialect()).map_err(parse_error_to_sql)?;
+        let script = self.compile_script(sql, None)?;
         if script.statements.is_empty() {
             return Err(SqlError::syntax("empty prepared statement"));
         }
@@ -1305,6 +1541,7 @@ impl WireSession for MemorySession {
         self.vars.clear();
         self.txn.take();
         self.txn_failed = false;
+        self.txn_semantic_snapshot = None;
         self.cancel.store(false, AtomicOrdering::Release);
     }
 
@@ -1422,6 +1659,35 @@ impl MemorySession {
 
 fn parse_error_to_sql(err: dendro_parse::ParseError) -> SqlError {
     SqlError::new(err.sqlstate(), err.to_string())
+}
+
+fn table_ref_missing_physical(table_ref: &TableRef, catalog: &Catalog) -> bool {
+    match table_ref {
+        TableRef::Table { name, .. } => !catalog.contains_key(&name.to_ascii_lowercase()),
+        TableRef::Join { left, right, .. } => {
+            table_ref_missing_physical(left, catalog)
+                || table_ref_missing_physical(right, catalog)
+        }
+        _ => false,
+    }
+}
+
+fn statement_missing_physical(statement: &Stmt, catalog: &Catalog) -> bool {
+    match statement {
+        Stmt::Query(query) => {
+            if !query.with.is_empty() || query.recursive {
+                return false;
+            }
+            query
+                .from
+                .as_ref()
+                .is_some_and(|table_ref| table_ref_missing_physical(table_ref, catalog))
+        }
+        Stmt::Insert(insert) => !catalog.contains_key(&insert.table.to_ascii_lowercase()),
+        Stmt::Update(update) => !catalog.contains_key(&update.table.to_ascii_lowercase()),
+        Stmt::Delete(delete) => !catalog.contains_key(&delete.table.to_ascii_lowercase()),
+        _ => false,
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -7,7 +7,7 @@ authors = ["dendro contributors"]
 description = "Embedded database entry for dendro (SQLite / DuckDB SQL backends)"
 
 [dependencies]
-dendro-ir = { git = "https://github.com/dendrodb/dendro-ir.git", rev = "8113f315d34b1aa82dfa1830257772b05de5868d" }
-dendro-parse = { git = "https://github.com/dendrodb/dendro-parse.git", rev = "78ea6aa2c767aec217ff434b8764d54c21d8c462" }
+dendro-ir = { git = "https://github.com/dendrodb/dendro-ir.git", rev = "b5f5f1d7bb3e2ad581d2e549af6984236fb6d426" }
+dendro-parse = { git = "https://github.com/dendrodb/dendro-parse.git", rev = "6214f2f29ba3bf983ac2e32731d9bf2bc4ff6b64" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

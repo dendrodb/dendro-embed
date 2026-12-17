@@ -75,3 +75,40 @@ rule ObservabilityCountsAreNonNegative {
     when: obs: EmbedObservability.created
     ensures: obs.relation_count >= 0 and obs.has_capabilities = true
 }
+
+entity EmbedSemanticInjection {
+    backend: BackendKind
+    has_provider: Boolean
+    physical_first: Boolean
+}
+
+entity EmbedPinnedRecord {
+    object_id: String
+    record_key: String
+    snapshot_id: String
+    content_hash: String
+    current_policies_only: Boolean
+}
+
+rule SemanticInjectionKeepsPhysicalFirst {
+    when: injection: EmbedSemanticInjection.created
+    ensures: injection.backend = sqlite or injection.backend = duckdb
+}
+
+rule SemanticInjectionResolvesLogicalNamesAfterPhysical {
+    when: injection: EmbedSemanticInjection.created
+    ensures: injection.physical_first = true
+}
+
+rule PinnedRecordCarriesTypedObjectAndSnapshot {
+    when: record: EmbedPinnedRecord.created
+    ensures: (record.object_id.starts_with("entity:") or
+        record.object_id.starts_with("aggregate:")) and
+        record.record_key != "" and record.snapshot_id != "" and
+        record.content_hash != ""
+}
+
+rule PinnedRecordUsesCurrentPolicySnapshot {
+    when: record: EmbedPinnedRecord.created
+    ensures: record.current_policies_only = true
+}

@@ -19,6 +19,19 @@
   改写/自适应优化路径读取；
 - 可选 JSON 快照持久化（`Database::open` / `Connection::open` + 每次修改自动落盘，
   也可显式 `flush`）；`snapshot`/`restore` 用于诊断与导入导出；
+- 语义 Provider 注入：`Database::set_semantic_provider` / `Connection::set_semantic_provider`
+  （及 `clear_semantic_provider`、`semantic_provider`）接受任意
+  `dendro_ir::semantic::SemanticProvider`；普通 `query`/`prepare` 在物理表未命中时经
+  `dendro_parse::parse_to_ssa` 解析逻辑 Entity/View 并执行改写后的物理 SQL，物理表始终
+  优先；事务开始后语义解析固定在事务起始 active 快照（active 切换不影响进行中的事务）；
+  `semantic_rewrite_sql` 可查看改写后的物理 SQL；
+- Pinned 记录/聚合版本载体：`PinnedVersionStore` 实现 `RecordVersionCarrier`，作为
+  与业务表列无关的 sidecar carrier 随 `DatabaseSnapshot` 持久化（字段
+  `pinned_versions`）；`pin_current_snapshot(object_id, record_key)` 以当前 active
+  快照 pin `entity:`/`aggregate:` 对象，`record_version`/`unpin_record` 管理；
+  `Connection::query_pinned(object_id, record_key, sql)` 按该 pin 的不可变历史快照解析
+  结构与绑定，policy 始终取当前 active 快照（当前策略覆盖历史读取），hash 不匹配、
+  非 pinned 对象、缺失历史快照或缺失 pin 均 fail-closed；
 - 不支持的 SQL 构造显式返回 SQLSTATE `0A000`，不静默降级。
 
 ```rust

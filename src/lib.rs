@@ -26,8 +26,14 @@ pub use dendro_ir::observe::{
     ExecutionProfile, IndexObservation, InMemoryObservability, ObservabilityCapabilities,
     ObservabilityProvider, OperatorStats, QueryObservation, RelationObservation, RewriteContext,
 };
+pub use dendro_ir::semantic::{
+    PinnedRecordVersion, RecordVersionCarrier, RecordVersioning, SemanticCatalogSnapshot,
+    SemanticProvider,
+};
 pub use dendro_parse::statement::Dialect;
 mod runtime;
+mod semantic;
+pub use semantic::PinnedVersionStore;
 pub use runtime::{
     ColumnSnapshot, DatabaseSnapshot, SnapshotType, SnapshotValue, TableSnapshot,
 };
@@ -253,6 +259,56 @@ impl Database {
         self.inner.observability_snapshot(self.backend.dialect())
     }
 
+    /// Inject the database-default semantic provider used for logical
+    /// entity/view resolution (physical tables always resolve first).
+    pub fn set_semantic_provider(&self, provider: std::sync::Arc<dyn SemanticProvider>) {
+        self.inner.set_semantic_provider(provider);
+    }
+
+    /// Builder-style semantic provider injection.
+    pub fn with_semantic_provider(
+        self,
+        provider: std::sync::Arc<dyn SemanticProvider>,
+    ) -> Self {
+        self.set_semantic_provider(provider);
+        self
+    }
+
+    pub fn clear_semantic_provider(&self) {
+        self.inner.clear_semantic_provider();
+    }
+
+    pub fn semantic_provider(&self) -> Option<std::sync::Arc<dyn SemanticProvider>> {
+        self.inner.semantic_provider()
+    }
+
+    /// Shared sidecar pinned record/aggregate version carrier.
+    pub fn pinned_versions(&self) -> PinnedVersionStore {
+        self.inner.pinned_versions()
+    }
+
+    /// Pin a fresh record/aggregate instance to the active semantic snapshot.
+    pub fn pin_current_snapshot(
+        &self,
+        object_id: &str,
+        record_key: &str,
+    ) -> WireResult<PinnedRecordVersion> {
+        let version = self.inner.pin_current_snapshot(object_id, record_key)?;
+        self.persist()?;
+        Ok(version)
+    }
+
+    pub fn record_version(
+        &self,
+        object_id: &str,
+        record_key: &str,
+    ) -> WireResult<Option<PinnedRecordVersion>> {
+        self.inner
+            .pinned_versions()
+            .record_version(object_id, record_key)
+            .map_err(|error| SqlError::new("55000", format!("pinned version carrier: {}", error.message)))
+    }
+
     /// Replace the database state and persist it if this database has a path.
     pub fn restore(&self, snapshot: &DatabaseSnapshot) -> WireResult<()> {
         self.inner.load_snapshot(snapshot)?;
@@ -440,6 +496,101 @@ impl Connection {
     /// Runtime observability snapshot (relation row counts/freshness).
     pub fn observability_snapshot(&self) -> InMemoryObservability {
         self.db.observability_snapshot()
+    }
+
+    /// Inject a connection-local semantic provider override (takes precedence
+    /// over the database default; physical tables still resolve first).
+    pub fn set_semantic_provider(&mut self, provider: std::sync::Arc<dyn SemanticProvider>) {
+        self.session.set_semantic_provider(provider);
+    }
+
+    pub fn clear_semantic_provider(&mut self) {
+        self.session.clear_semantic_provider();
+    }
+
+    pub fn semantic_provider(&self) -> Option<std::sync::Arc<dyn SemanticProvider>> {
+        self.session.semantic_provider()
+    }
+
+    /// Shared sidecar pinned record/aggregate version carrier.
+    pub fn pinned_versions(&self) -> PinnedVersionStore {
+        self.session.pinned_versions()
+    }
+
+    /// Pin a fresh record/aggregate instance to the connection's active
+    /// semantic snapshot and persist the sidecar carrier.
+    pub fn pin_current_snapshot(
+        &self,
+        object_id: &str,
+        record_key: &str,
+    ) -> WireResult<PinnedRecordVersion> {
+        let version = self.session.pin_current_snapshot(object_id, record_key)?;
+        self.db.persist()?;
+        Ok(version)
+    }
+
+    pub fn record_version(
+        &self,
+        object_id: &str,
+        record_key: &str,
+    ) -> WireResult<Option<PinnedRecordVersion>> {
+        self.session
+            .pinned_versions()
+            .record_version(object_id, record_key)
+            .map_err(|error| SqlError::new("55000", format!("pinned version carrier: {}", error.message)))
+    }
+
+    pub fn unpin_record(&self, object_id: &str, record_key: &str) -> WireResult<bool> {
+        let removed = self
+            .session
+            .pinned_versions()
+            .unpin_record(object_id, record_key)
+            .map_err(|error| SqlError::new("55000", format!("pinned version carrier: {}", error.message)))?;
+        if removed {
+            self.db.persist()?;
+        }
+        Ok(removed)
+    }
+
+    /// Emitted physical SQL after semantic resolution (returns `sql`
+    /// unchanged when no semantic expansion is needed or no provider is set).
+    pub fn semantic_rewrite_sql(&self, sql: &str) -> WireResult<String> {
+        self.session.semantic_sql_text(sql)
+    }
+
+    /// Execute a SELECT query using the pinned version carried for
+    /// `(object_id, record_key)`: structure/bindings come from its immutable
+    /// snapshot, policies from the current active snapshot.
+    pub fn query_pinned(
+        &mut self,
+        object_id: &str,
+        record_key: &str,
+        sql: &str,
+    ) -> WireResult<QueryResult> {
+        let version = self
+            .session
+            .pinned_versions()
+            .record_version(object_id, record_key)
+            .map_err(|error| SqlError::new("55000", format!("pinned version carrier: {}", error.message)))?
+            .ok_or_else(|| {
+                SqlError::new(
+                    "42704",
+                    format!("no pinned record version for `{object_id}` key `{record_key}`"),
+                )
+            })?;
+        let provider = semantic::pinned_provider_for_version(
+            self.session.semantic_provider(),
+            &version,
+        )?;
+        let outs = self.session.exec_with_semantic_provider(sql, provider)?;
+        let rs = outs
+            .into_iter()
+            .find_map(|out| match out {
+                Output::Rows(rs) => Some(rs),
+                Output::Command { .. } => None,
+            })
+            .unwrap_or_default();
+        Ok(QueryResult::from(rs))
     }
 
     pub fn table_names(&self) -> Vec<String> {
