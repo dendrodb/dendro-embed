@@ -265,6 +265,11 @@ impl Database {
         self.inner.set_semantic_provider(provider);
     }
 
+    /// Alias for [`Database::set_semantic_provider`].
+    pub fn inject_semantic_provider(&self, provider: std::sync::Arc<dyn SemanticProvider>) {
+        self.set_semantic_provider(provider);
+    }
+
     /// Builder-style semantic provider injection.
     pub fn with_semantic_provider(
         self,
@@ -502,6 +507,20 @@ impl Connection {
     /// over the database default; physical tables still resolve first).
     pub fn set_semantic_provider(&mut self, provider: std::sync::Arc<dyn SemanticProvider>) {
         self.session.set_semantic_provider(provider);
+    }
+
+    /// Alias for [`Connection::set_semantic_provider`].
+    pub fn inject_semantic_provider(&mut self, provider: std::sync::Arc<dyn SemanticProvider>) {
+        self.set_semantic_provider(provider);
+    }
+
+    /// Builder-style connection-local semantic provider injection.
+    pub fn with_semantic_provider(
+        mut self,
+        provider: std::sync::Arc<dyn SemanticProvider>,
+    ) -> Self {
+        self.set_semantic_provider(provider);
+        self
     }
 
     pub fn clear_semantic_provider(&mut self) {
