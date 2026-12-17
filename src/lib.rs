@@ -18,6 +18,9 @@ pub use dendro_ir::wire::{
     ColType, ColumnMeta, Output, OutputSink, PrepareMeta, RecordSet, SqlError, SqlValue,
     WireResult, WireSession,
 };
+pub use dendro_ir::meta::{
+    InMemoryMetadataCatalog, MetadataProvider, MetadataSnapshot, ObjectName,
+};
 pub use dendro_parse::statement::Dialect;
 mod runtime;
 pub use runtime::{
@@ -237,6 +240,12 @@ impl Database {
         self.inner.snapshot()
     }
 
+    /// Unified metadata snapshot (schema, columns, constraints, statistics)
+    /// for validation, rewriting and optimization.
+    pub fn metadata_snapshot(&self) -> MetadataSnapshot {
+        self.inner.metadata_snapshot(self.backend.dialect())
+    }
+
     /// Replace the database state and persist it if this database has a path.
     pub fn restore(&self, snapshot: &DatabaseSnapshot) -> WireResult<()> {
         self.inner.load_snapshot(snapshot)?;
@@ -409,6 +418,16 @@ impl Connection {
 
     pub fn snapshot(&self) -> DatabaseSnapshot {
         self.db.snapshot()
+    }
+
+    /// Unified metadata snapshot (schema, columns, constraints, statistics)
+    /// for validation, rewriting and optimization.
+    pub fn metadata_snapshot(&self) -> MetadataSnapshot {
+        self.db.metadata_snapshot()
+    }
+
+    pub fn metadata_catalog(&self) -> InMemoryMetadataCatalog {
+        InMemoryMetadataCatalog::from_snapshot(self.metadata_snapshot())
     }
 
     pub fn table_names(&self) -> Vec<String> {

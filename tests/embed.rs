@@ -171,3 +171,70 @@ fn persistent_snapshot_roundtrip_file_and_directory() {
     }
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn metadata_snapshot_and_catalog_for_embedded_backends() {
+    for backend in [Backend::Sqlite, Backend::Duckdb] {
+        let mut conn = Connection::memory(backend).unwrap();
+        conn.execute(
+            "CREATE TABLE orders (id INTEGER PRIMARY KEY, name TEXT NOT NULL, amount INTEGER DEFAULT 5)",
+        )
+        .unwrap_or_else(|e| panic!("{backend:?} create: {e}"));
+        conn.execute("INSERT INTO orders (id, name) VALUES (1, 'a'), (2, 'b')")
+            .unwrap();
+        conn.execute("CREATE TABLE u (a INTEGER, b TEXT, UNIQUE(a, b))")
+            .unwrap();
+
+        let snapshot = conn.metadata_snapshot();
+        assert_eq!(snapshot.dialect, backend.dialect());
+        assert_eq!(snapshot.schemas.len(), 1);
+        assert_eq!(snapshot.schemas[0].name, "main");
+        assert_eq!(snapshot.relations.len(), 2);
+        let orders = snapshot
+            .relations
+            .iter()
+            .find(|r| r.relation.name.name == "orders")
+            .unwrap();
+        assert_eq!(orders.columns.len(), 3);
+        assert!(orders.columns[0].primary_key);
+        assert_eq!(
+            orders.columns[0].data_type,
+            dendro_ir::meta::SqlType::Int {
+                bits: 64,
+                signed: true
+            }
+        );
+        assert_eq!(orders.columns[1].nullable, dendro_ir::meta::Nullable::No);
+        assert_eq!(orders.columns[2].default.as_deref(), Some("5"));
+        assert_eq!(orders.primary_key(), vec!["id".to_string()]);
+        assert_eq!(
+            orders.statistics.as_ref().unwrap().row_count,
+            Some(2),
+            "{backend:?}"
+        );
+        assert_eq!(
+            orders.sources,
+            vec![format!("introspect:{}", backend.name())]
+        );
+        let unique = snapshot
+            .relations
+            .iter()
+            .find(|r| r.relation.name.name == "u")
+            .unwrap();
+        assert!(unique
+            .constraints
+            .iter()
+            .any(|c| matches!(c.kind, dendro_ir::meta::ConstraintKind::Unique)));
+        assert_eq!(unique.primary_key(), Vec::<String>::new());
+
+        let catalog = conn.metadata_catalog();
+        let def = dendro_embed::MetadataProvider::table_def(
+            &catalog,
+            &dendro_embed::ObjectName::qualified("main", "orders"),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(def.primary_key, vec!["id".to_string()]);
+        assert_eq!(def.columns.len(), 3);
+    }
+}

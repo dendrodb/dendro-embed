@@ -17,6 +17,10 @@ use dendro_parse::statement::{
     parse_statements, Attr, CreateTable, Delete, Dialect, Expr, Insert, JoinKind, Module,
     Operation, OrderItem, Query, Script, SelectItem, Stmt, TableRef, Type, Update, ValueDef,
 };
+use dendro_ir::meta::{
+    ColumnMetadata, ConstraintKind, ConstraintMetadata, MetadataSnapshot, Nullable, ObjectName,
+    RelationKind, RelationMeta, RelationMetadata, RelationStatistics, SchemaMeta, SqlType,
+};
 use dendro_ir::wire::{
     days_from_civil, to_text, ColType, ColumnMeta, Output, PrepareMeta,
     RecordSet, SqlValue, WireResult, WireSession,
@@ -95,6 +99,154 @@ impl MemoryDatabase {
     pub fn table_names(&self) -> Vec<String> {
         let guard = lock_catalog(&self.catalog);
         guard.values().map(|table| table.name.clone()).collect()
+    }
+
+    /// Unified rich metadata snapshot for the embedded catalog
+    /// (`dendro_ir::meta::MetadataSnapshot`) consumed by validation/rewrite/
+    /// optimizer and `InMemoryMetadataCatalog`.
+    pub fn metadata_snapshot(&self, dialect: Dialect) -> MetadataSnapshot {
+        let guard = lock_catalog(&self.catalog);
+        let mut relations = Vec::new();
+        for table in guard.values() {
+            let columns: Vec<ColumnMetadata> = table
+                .columns
+                .iter()
+                .enumerate()
+                .map(|(ordinal, column)| ColumnMetadata {
+                    name: column.name.clone(),
+                    ordinal: ordinal as u32,
+                    data_type: snapshot_type_to_sql(column.ty),
+                    raw_type: String::new(),
+                    nullable: if column.nullable {
+                        Nullable::Yes
+                    } else {
+                        Nullable::No
+                    },
+                    default: column.default.as_ref().and_then(default_sql_text),
+                    generated: false,
+                    generation_expression: None,
+                    identity: None,
+                    auto_increment: column.auto_increment,
+                    collation: None,
+                    charset: None,
+                    comment: None,
+                    hidden: false,
+                    primary_key: table.primary_key.contains(&ordinal),
+                    extra: BTreeMap::new(),
+                })
+                .collect();
+            let mut constraints = Vec::new();
+            if !table.primary_key.is_empty() {
+                constraints.push(ConstraintMetadata {
+                    name: Some(format!("{}_pkey", table.name)),
+                    kind: ConstraintKind::PrimaryKey,
+                    columns: table
+                        .primary_key
+                        .iter()
+                        .filter_map(|&i| table.columns.get(i).map(|c| c.name.clone()))
+                        .collect(),
+                    referenced: None,
+                    expression: None,
+                    deferrable: false,
+                    initially_deferred: false,
+                    enforced: Some(true),
+                    validated: Some(true),
+                    comment: None,
+                    options: BTreeMap::new(),
+                });
+            }
+            for (index, key) in table.unique_keys.iter().enumerate() {
+                constraints.push(ConstraintMetadata {
+                    name: Some(format!("{}_key_{}", table.name, index + 1)),
+                    kind: ConstraintKind::Unique,
+                    columns: key
+                        .iter()
+                        .filter_map(|&i| table.columns.get(i).map(|c| c.name.clone()))
+                        .collect(),
+                    referenced: None,
+                    expression: None,
+                    deferrable: false,
+                    initially_deferred: false,
+                    enforced: Some(true),
+                    validated: Some(true),
+                    comment: None,
+                    options: BTreeMap::new(),
+                });
+            }
+            let row_count = table.rows.len() as u64;
+            relations.push(RelationMetadata {
+                relation: RelationMeta {
+                    name: ObjectName::qualified("main", table.name.clone()),
+                    kind: RelationKind::Table,
+                    row_count_estimate: Some(row_count),
+                    ..Default::default()
+                },
+                columns,
+                constraints,
+                indexes: Vec::new(),
+                triggers: Vec::new(),
+                statistics: Some(RelationStatistics {
+                    row_count: Some(row_count),
+                    ..Default::default()
+                }),
+                sources: vec![format!("introspect:{}", dialect.name())],
+                options: BTreeMap::new(),
+            });
+        }
+        let mut snapshot = MetadataSnapshot::new(dialect);
+        snapshot.schemas.push(SchemaMeta {
+            name: "main".to_string(),
+            ..Default::default()
+        });
+        snapshot.relations = relations;
+        snapshot
+    }
+}
+
+fn snapshot_type_to_sql(ty: ColType) -> SqlType {
+    match ty {
+        ColType::Bool => SqlType::Bool,
+        ColType::Int32 => SqlType::Int {
+            bits: 32,
+            signed: true,
+        },
+        ColType::Int64 => SqlType::Int {
+            bits: 64,
+            signed: true,
+        },
+        ColType::Float64 => SqlType::Float { bits: 64 },
+        ColType::Utf8 => SqlType::Text {
+            max: None,
+            padded: false,
+        },
+        ColType::Bytes => SqlType::Bytes { max: None },
+        ColType::Date32 => SqlType::Date,
+        ColType::TimestampMs => SqlType::Timestamp {
+            instant: true,
+            precision: Some(3),
+        },
+    }
+}
+
+fn default_sql_text(value: &SqlValue) -> Option<String> {
+    match value {
+        SqlValue::Null => None,
+        SqlValue::Bool(v) => Some(if *v { "TRUE" } else { "FALSE" }.to_string()),
+        SqlValue::Int32(v) => Some(v.to_string()),
+        SqlValue::Int64(v) => Some(v.to_string()),
+        SqlValue::Float64(v) => Some(v.to_string()),
+        SqlValue::Utf8(v) => Some(format!("'{}'", v.replace('\'', "''"))),
+        SqlValue::Bytes(v) => {
+            let mut out = String::from("X'");
+            for byte in v {
+                use std::fmt::Write as _;
+                let _ = write!(out, "{byte:02X}");
+            }
+            out.push('\'');
+            Some(out)
+        }
+        SqlValue::Date32(v) => Some(v.to_string()),
+        SqlValue::TimestampMs(v) => Some(v.to_string()),
     }
 }
 

@@ -24,6 +24,12 @@ entity EmbedResult {
     row_count: Integer
 }
 
+entity EmbedMetadata {
+    backend: BackendKind
+    relation_count: Integer
+    has_schema: Boolean
+}
+
 rule BackendIsSqliteOrDuckdb {
     when: backend: EmbedBackend.created
     ensures: backend.backend = sqlite or backend.backend = duckdb
@@ -42,4 +48,14 @@ rule ConnectionStatusIsValid {
 rule ResultCountsAreNonNegative {
     when: result: EmbedResult.created
     ensures: result.column_count >= 0 and result.row_count >= 0
+}
+
+rule MetadataMatchesBackend {
+    when: metadata: EmbedMetadata.created
+    ensures: metadata.backend = sqlite or metadata.backend = duckdb
+}
+
+rule MetadataCountsAreNonNegative {
+    when: metadata: EmbedMetadata.created
+    ensures: metadata.relation_count >= 0 and metadata.has_schema = true
 }
