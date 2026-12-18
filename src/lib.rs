@@ -33,9 +33,17 @@ pub use dendro_ir::semantic::{
 pub use dendro_parse::statement::Dialect;
 mod runtime;
 mod semantic;
+mod ffi_dynamic;
+mod native_adapter;
+pub mod postgres_adapter;
+pub mod mysql_adapter;
+pub mod duckdb_adapter;
 pub mod sqlite_adapter;
 pub use semantic::PinnedVersionStore;
 pub use sqlite_adapter::{SqliteDatabase, SqliteSession};
+pub use postgres_adapter::{PostgresConfig, PostgresDatabase, PostgresSession};
+pub use mysql_adapter::{MysqlConfig, MysqlDatabase, MysqlSession};
+pub use duckdb_adapter::{DuckdbConfig, DuckdbDatabase, DuckdbSession};
 pub use runtime::{
     ColumnSnapshot, DatabaseSnapshot, SnapshotType, SnapshotValue, TableSnapshot,
 };

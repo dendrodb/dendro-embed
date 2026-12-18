@@ -1,0 +1,148 @@
+-- allium: 3
+-- native-adapters.allium
+--
+-- Contract for the real PostgreSQL (libpq), MySQL (libmysqlclient) and
+-- DuckDB (libduckdb) connection/session adapters in dendro-embed:
+-- real connections, explicit transactions/savepoints where the engine
+-- supports them, fail-closed unsupported savepoints, transaction-fixed
+-- semantic snapshots, concurrency/recovery and architecture boundaries.
+
+value NativeTxnStatus { kind: idle | in_transaction | failed }
+value NativeBackend { kind: postgres | mysql | duckdb }
+
+entity NativeAdapterConnection {
+    backend: NativeBackend
+    real_driver_linked_or_loaded: Boolean
+    transaction_status: NativeTxnStatus
+    independent_connections_supported: Boolean
+}
+
+entity NativeAdapterTransactionContract {
+    begin_explicit: Boolean
+    commit_persists: Boolean
+    rollback_discards: Boolean
+    failed_statement_marks_aborted: Boolean
+    aborted_commands_rejected: Boolean
+    aborted_commit_rolls_back: Boolean
+    savepoint_paths_are_capability_gated: Boolean
+    savepoint_rollback_keeps_earlier_work: Boolean
+    savepoint_recovers_failed_txn: Boolean
+    unsupported_savepoint_fails_closed: Boolean
+    commit_clears_snapshot_pin: Boolean
+}
+
+entity NativeAdapterSnapshotContract {
+    provider_injected: Boolean
+    transaction_snapshot_pinned: Boolean
+    active_switch_keeps_pinned: Boolean
+    new_connection_uses_new_active: Boolean
+    missing_history_fails_closed: Boolean
+    oql_lowered_to_ir: Boolean
+    odata_lowered_to_ir: Boolean
+    semantic_sql_lowered_to_ir: Boolean
+    physical_table_priority: Boolean
+    live_txn_preserved_during_fallback: Boolean
+}
+
+entity NativeAdapterConcurrencyRecoveryContract {
+    two_connections_isolated: Boolean
+    uncommitted_invisible: Boolean
+    lock_or_conflict_maps_serialization_state: Boolean
+    retry_succeeds_after_release: Boolean
+    cross_thread_session_supported: Boolean
+    drop_uncommitted_rolls_back: Boolean
+    committed_survives_reopen: Boolean
+}
+
+entity NativeAdapterBoundary {
+    gateway_unchanged: Boolean
+    real_connection_in_embed_only: Boolean
+    raw_sql_replay_absent: Boolean
+    credentials_redacted: Boolean
+    implicit_ddl_absent: Boolean
+}
+
+entity NativeAdapterContract {
+    backend: NativeBackend
+    postgres_supports_savepoints: Boolean
+    mysql_supports_savepoints: Boolean
+    duckdb_supports_savepoints: Boolean
+    duckdb_savepoints_fail_closed: Boolean
+    mysql_live_tests_env_gated: Boolean
+    duckdb_library_env_or_standard_resolution: Boolean
+    driver: NativeAdapterConnection
+    txn: NativeAdapterTransactionContract
+    snapshot: NativeAdapterSnapshotContract
+    recovery: NativeAdapterConcurrencyRecoveryContract
+    bounds: NativeAdapterBoundary
+}
+
+rule RealConnectionsDriveSessions {
+    when: driver: NativeAdapterConnection.created
+    ensures: driver.backend = postgres or driver.backend = mysql or driver.backend = duckdb and
+        driver.real_driver_linked_or_loaded = true and
+        driver.independent_connections_supported = true and
+        (driver.transaction_status = idle or driver.transaction_status = in_transaction or
+         driver.transaction_status = failed)
+}
+
+rule TransactionStateMachineAndSavepointsAreExplicit {
+    when: txn: NativeAdapterTransactionContract.created
+    ensures: txn.begin_explicit = true and txn.commit_persists = true and
+        txn.rollback_discards = true and txn.failed_statement_marks_aborted = true and
+        txn.aborted_commands_rejected = true and txn.aborted_commit_rolls_back = true and
+        txn.savepoint_paths_are_capability_gated = true and
+        txn.savepoint_rollback_keeps_earlier_work = true and
+        txn.savepoint_recovers_failed_txn = true and
+        txn.unsupported_savepoint_fails_closed = true and
+        txn.commit_clears_snapshot_pin = true
+}
+
+rule SemanticSnapshotIsTransactionFixed {
+    when: snapshot: NativeAdapterSnapshotContract.created
+    ensures: snapshot.provider_injected = true and
+        snapshot.transaction_snapshot_pinned = true and
+        snapshot.active_switch_keeps_pinned = true and
+        snapshot.new_connection_uses_new_active = true and
+        snapshot.missing_history_fails_closed = true and
+        snapshot.oql_lowered_to_ir = true and snapshot.odata_lowered_to_ir = true and
+        snapshot.semantic_sql_lowered_to_ir = true and
+        snapshot.physical_table_priority = true and
+        snapshot.live_txn_preserved_during_fallback = true
+}
+
+rule ConcurrencyAndRecoveryAreReal {
+    when: recovery: NativeAdapterConcurrencyRecoveryContract.created
+    ensures: recovery.two_connections_isolated = true and
+        recovery.uncommitted_invisible = true and
+        recovery.lock_or_conflict_maps_serialization_state = true and
+        recovery.retry_succeeds_after_release = true and
+        recovery.cross_thread_session_supported = true and
+        recovery.drop_uncommitted_rolls_back = true and
+        recovery.committed_survives_reopen = true
+}
+
+rule AdapterKeepsArchitectureBoundaries {
+    when: bounds: NativeAdapterBoundary.created
+    ensures: bounds.gateway_unchanged = true and
+        bounds.real_connection_in_embed_only = true and
+        bounds.raw_sql_replay_absent = true and bounds.credentials_redacted = true and
+        bounds.implicit_ddl_absent = true
+}
+
+rule NativeAdapterContractIsFailClosed {
+    when: contract: NativeAdapterContract.created
+    ensures: (contract.backend = postgres or contract.backend = mysql or
+             contract.backend = duckdb) and
+        contract.postgres_supports_savepoints = true and
+        contract.mysql_supports_savepoints = true and
+        contract.duckdb_supports_savepoints = false and
+        contract.duckdb_savepoints_fail_closed = true and
+        contract.mysql_live_tests_env_gated = true and
+        contract.duckdb_library_env_or_standard_resolution = true and
+        contract.txn.unsupported_savepoint_fails_closed = true and
+        contract.snapshot.transaction_snapshot_pinned = true and
+        contract.bounds.raw_sql_replay_absent = true and
+        contract.recovery.committed_survives_reopen = true and
+        contract.driver.real_driver_linked_or_loaded = true
+}

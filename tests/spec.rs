@@ -2,7 +2,7 @@
 
 use std::process::Command;
 
-const SPECS: [&str; 2] = ["spec/embed.allium", "spec/sqlite-adapter.allium"];
+const SPECS: [&str; 3] = ["spec/embed.allium", "spec/sqlite-adapter.allium", "spec/native-adapters.allium"];
 
 fn allium(command: &str, spec: &str) -> Option<String> {
     Command::new("allium")

@@ -25,6 +25,27 @@
   `dendro_parse::parse_to_ssa` 解析逻辑 Entity/View 并执行改写后的物理 SQL，物理表始终
   优先；事务开始后语义解析固定在事务起始 active 快照（active 切换不影响进行中的事务）；
   `semantic_rewrite_sql` 可查看改写后的物理 SQL；
+- 真实 PostgreSQL / MySQL / DuckDB 事务/会话适配器（`postgres_adapter` /
+  `mysql_adapter` / `duckdb_adapter`，均在 embed，gateway 保持纯 wire）：
+  `PostgresDatabase::{open,new}` + `connect`（链接系统 `libpq`，`PostgresConfig`
+  含凭据脱敏与 `lock_timeout_ms`）、`MysqlDatabase::{open,new}` + `connect`
+  （运行时动态加载 `libmysqlclient`/`libmariadb`，`MysqlConfig` 凭据脱敏与
+  `lock_wait_timeout_secs`）、`DuckdbDatabase::{open,open_with_config,memory,
+  memory_with_config}` + `connect`（运行时动态加载 `libduckdb`，`DuckdbConfig`
+  支持 threads/memory_limit/preserve_insertion_order）；三个 `*Session` 均具备真实
+  独立连接、显式 `begin`/`commit`/`rollback`、语句错误标记 aborted（后续 `25P02`）、
+  drop 未提交连接自动回滚、跨线程连接、row lock/lock timeout/乐观写冲突映射 `40001`
+  并可在释放/提交后重试、close/reopen 在真实服务器/文件上持久恢复；事务开始固定
+  active 语义快照（`transaction_snapshot_id`，active 切换保持 pinned，新连接使用新
+  active，历史缺失 fail-closed），`query_semantic_oql`/`query_semantic_odata` 经
+  `dendro-parse`→`dendro-ir` emit canonical SQL 执行，物理表缺失时语义重写且物理表
+  始终优先；PG 使用内部 probe savepoint 避免 abort-on-error 破坏事务内语义 fallback，
+  DuckDB 因引擎无 `SAVEPOINT` 语句而显式 fail-closed `0A000`（不模拟/不降级）并在
+  事务内预检顶层物理 relation 避免误中止事务；PG 真实测试使用临时 trust-auth
+  cluster，MySQL 真实测试经 `DENDRO_MYSQL_TEST_*` 环境变量门控（不提交凭据），
+  DuckDB 通过 `DENDRO_DUCKDB_LIBRARY` 或标准库名动态解析；详见
+  `spec/native-adapters.allium`、`tests/postgres_adapter.rs`、
+  `tests/mysql_adapter.rs`、`tests/duckdb_adapter.rs`；
 - 真实 SQLite 事务/会话适配器（`SqliteDatabase` / `SqliteSession`，链接系统
   `libsqlite3`）：`SqliteDatabase::{open,memory}` / `connect` 管理真实连接，
   `begin`（`BEGIN IMMEDIATE`）/`commit`/`rollback` 与嵌套 `savepoint`/
@@ -64,9 +85,11 @@ assert_eq!(rs.get_string(0, 0).as_deref(), Some("one"));
 ## 边界
 
 - 纯 Rust `MemorySession` 后端是 dendro 自身的 SQL 方言/运行时（不依赖外部
-  libsqlite3/libduckdb）；`SqliteSession` 是独立的真实 `libsqlite3` 连接/事务适配器
-  （DuckDB 仍为纯 Rust 兼容方言运行时，不链接 libduckdb）；两者均不进入
-  `dendro-gateway`（gateway 保持纯 wire）；
+  libsqlite3/libduckdb）；真实连接适配器全部位于 embed：`SqliteSession`
+  （`libsqlite3`）、`PostgresSession`（`libpq`）、`MysqlSession`（动态加载
+  `libmysqlclient`/`libmariadb`）与 `DuckdbSession`（动态加载 `libduckdb`）；它们
+  均不进入 `dendro-gateway`（gateway 保持纯 wire）；DuckDB 引擎不支持
+  `SAVEPOINT`，对应 API 显式返回 `0A000`；
 - 参考会话执行器覆盖常规 DDL/DML/查询/事务/预编译与流式输出；CTE、集合运算、
   窗口、QUALIFY 等尚未实现的查询特性显式 `0A000`；
 - 持久化为 JSON 快照（原子性/并发/大库性能未按生产存储引擎承诺）；
