@@ -197,11 +197,22 @@ impl SemanticProvider for SnapshotBoundProvider {
         name: &str,
         dialect: Dialect,
     ) -> MetaResult<Option<ResolvedSemanticRelation>> {
+        self.resolve_relation_in_scope(
+            name,
+            &dendro_ir::semantic::SemanticScopeContext::new(dialect),
+        )
+    }
+
+    fn resolve_relation_in_scope(
+        &self,
+        name: &str,
+        scope: &dendro_ir::semantic::SemanticScopeContext,
+    ) -> MetaResult<Option<ResolvedSemanticRelation>> {
         if self.bound.snapshot_id == self.policy.snapshot_id {
-            self.bound.resolve_relation(name, dialect)
+            self.bound.resolve_relation_in_scope(name, scope)
         } else {
             self.bound
-                .resolve_relation_with_policy_snapshot(name, dialect, &self.policy)
+                .resolve_relation_in_scope_with_policy_snapshot(name, scope, &self.policy)
         }
     }
 }
