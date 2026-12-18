@@ -23,10 +23,17 @@ pub use dendro_ir::meta::{
     InMemoryMetadataCatalog, MetadataProvider, MetadataSnapshot, ObjectName,
 };
 pub use dendro_ir::observe::{
-    ExecutionProfile, IndexObservation, InMemoryObservability, ObservabilityCapabilities,
-    ObservabilityProvider, OperatorStats, QueryObservation, RelationObservation, RewriteContext,
+    ExecutionProfile,
+    IndexObservation,
+    InMemoryObservability,
+    ObservabilityCapabilities,
+    ObservabilityProvider,
+    OperatorStats,
+    QueryObservation,
+    RelationObservation,
 };
-pub use dendro_ir::semantic::{
+pub use dendro_aef::RewriteContext;
+pub use dendro_aef::semantic::{
     PinnedRecordVersion, RecordVersionCarrier, RecordVersioning, SemanticCatalogSnapshot,
     SemanticProvider,
 };

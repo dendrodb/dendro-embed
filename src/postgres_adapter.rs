@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use dendro_ir::channel::Dialect;
-use dendro_ir::semantic::SemanticProvider;
+use dendro_aef::semantic::SemanticProvider;
 use dendro_ir::wire::{
     ColType, ColumnMeta, RecordSet, SqlError, SqlValue, WireResult,
 };

@@ -27,8 +27,8 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use dendro_ir::meta::MetaError;
-use dendro_ir::observe::RewriteContext;
-use dendro_ir::semantic::{SemanticAccessContext, SemanticProvider};
+use dendro_aef::RewriteContext;
+use dendro_aef::semantic::{SemanticAccessContext, SemanticProvider};
 use dendro_ir::wire::{
     ColType, ColumnMeta, Output, RecordSet, SqlError, SqlValue, WireResult,
 };

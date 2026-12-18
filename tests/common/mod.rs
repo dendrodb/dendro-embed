@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use dendro_embed::{SemanticCatalogSnapshot, SemanticProvider};
-use dendro_ir::semantic::{
+use dendro_aef::semantic::{
     AggregateDef, AggregateDeletePolicy, BindingDef, BindingFieldDef, BindingScope, EntityDef,
     RecordVersioning, SemanticFieldDef,
 };

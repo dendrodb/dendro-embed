@@ -29,9 +29,12 @@ use dendro_ir::meta::{
     SqliteColumnAttrs, SqliteConstraintAttrs, SqliteRelationAttrs, SqliteSchemaAttrs,
 };
 use dendro_ir::observe::{
-    InMemoryObservability, ObservabilityCapabilities, RelationObservation, RewriteContext,
+    InMemoryObservability,
+    ObservabilityCapabilities,
+    RelationObservation,
 };
-use dendro_ir::semantic::{PinnedRecordVersion, SemanticProvider};
+use dendro_aef::RewriteContext;
+use dendro_aef::semantic::{PinnedRecordVersion, SemanticProvider};
 use dendro_ir::wire::{
     days_from_civil, to_text, ColType, ColumnMeta, Output, PrepareMeta,
     RecordSet, SqlValue, WireResult, WireSession,

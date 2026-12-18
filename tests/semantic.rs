@@ -9,11 +9,11 @@ use dendro_embed::{
     Backend, Connection, Database, PinnedRecordVersion, RecordVersionCarrier, RecordVersioning,
     SemanticCatalogSnapshot, SemanticProvider,
 };
-use dendro_ir::semantic::{
+use dendro_aef::semantic::{
     AggregateDef, BindingDef, BindingFieldDef, BindingScope, EntityDef, PolicyDef, PolicyEffect,
     SemanticExpr, SemanticFieldDef,
 };
-use dendro_ir::semantic::AggregateDeletePolicy;
+use dendro_aef::semantic::AggregateDeletePolicy;
 
 struct MapProvider {
     active: Arc<SemanticCatalogSnapshot>,

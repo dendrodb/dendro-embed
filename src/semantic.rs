@@ -2,9 +2,9 @@
 //! embedded runtime.
 //!
 //! `dendro-embed` stays independent from any concrete semantic storage:
-//! callers inject any `dendro_ir::semantic::SemanticProvider` (storage-loaded,
+//! callers inject any `dendro_aef::semantic::SemanticProvider` (storage-loaded,
 //! in-memory or remote).  Pinned record/aggregate versions use the
-//! `dendro_ir::semantic::RecordVersionCarrier` contract backed by a sidecar
+//! `dendro_aef::semantic::RecordVersionCarrier` contract backed by a sidecar
 //! store persisted in the embedded snapshot; business tables are never
 //! altered to carry version columns.
 
@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use dendro_ir::channel::Dialect;
 use dendro_ir::meta::{MetaError, MetaResult};
-use dendro_ir::semantic::{
+use dendro_aef::semantic::{
     PinnedRecordVersion, RecordVersionCarrier, RecordVersioning, ResolvedSemanticRelation,
     SemanticCatalogSnapshot, SemanticProvider,
 };
@@ -199,14 +199,14 @@ impl SemanticProvider for SnapshotBoundProvider {
     ) -> MetaResult<Option<ResolvedSemanticRelation>> {
         self.resolve_relation_in_scope(
             name,
-            &dendro_ir::semantic::SemanticScopeContext::new(dialect),
+            &dendro_aef::semantic::SemanticScopeContext::new(dialect),
         )
     }
 
     fn resolve_relation_in_scope(
         &self,
         name: &str,
-        scope: &dendro_ir::semantic::SemanticScopeContext,
+        scope: &dendro_aef::semantic::SemanticScopeContext,
     ) -> MetaResult<Option<ResolvedSemanticRelation>> {
         if self.bound.snapshot_id == self.policy.snapshot_id {
             self.bound.resolve_relation_in_scope(name, scope)

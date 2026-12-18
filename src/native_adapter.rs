@@ -17,8 +17,8 @@ use std::sync::{Arc, RwLock};
 
 use dendro_ir::channel::Dialect;
 use dendro_ir::meta::{InMemoryCatalog, MetaError};
-use dendro_ir::observe::RewriteContext;
-use dendro_ir::semantic::{SemanticAccessContext, SemanticProvider};
+use dendro_aef::RewriteContext;
+use dendro_aef::semantic::{SemanticAccessContext, SemanticProvider};
 use dendro_ir::wire::{Output, RecordSet, SqlError, SqlValue, WireResult};
 use dendro_parse::statement::{parse_statements, Stmt};
 use dendro_parse::{parse_odata_to_ssa, parse_oql_to_ssa, parse_to_ssa};

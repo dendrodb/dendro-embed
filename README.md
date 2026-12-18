@@ -21,7 +21,7 @@
   也可显式 `flush`）；`snapshot`/`restore` 用于诊断与导入导出；
 - 语义 Provider 注入：`Database::set_semantic_provider` / `Connection::set_semantic_provider`
   （及 `clear_semantic_provider`、`semantic_provider`）接受任意
-  `dendro_ir::semantic::SemanticProvider`；普通 `query`/`prepare` 在物理表未命中时经
+  `dendro_aef::semantic::SemanticProvider`；普通 `query`/`prepare` 在物理表未命中时经
   `dendro_parse::parse_to_ssa` 解析逻辑 Entity/View 并执行改写后的物理 SQL，物理表始终
   优先；事务开始后语义解析固定在事务起始 active 快照（active 切换不影响进行中的事务）；
   `semantic_rewrite_sql` 可查看改写后的物理 SQL；
