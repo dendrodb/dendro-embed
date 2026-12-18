@@ -53,6 +53,7 @@ fn field(id: &str) -> SemanticFieldDef {
     SemanticFieldDef {
         id: id.into(),
         name: None,
+        labels: BTreeMap::new(),
         aliases: Vec::new(),
         type_name: "string(16)".into(),
         nullable: true,
@@ -61,6 +62,7 @@ fn field(id: &str) -> SemanticFieldDef {
         unique: false,
         default: None,
         derived: None,
+        constraints: Vec::new(),
         binding: None,
         index_hints: Vec::new(),
         annotations: BTreeMap::new(),
@@ -117,10 +119,12 @@ fn snapshot(
         EntityDef {
             id: "sales.order".into(),
             label: None,
+            labels: BTreeMap::new(),
             versioning,
             extensible: Default::default(),
             keys: Vec::new(),
             fields: vec![field("id"), field("order_no"), field("tenant_id")],
+            constraints: Vec::new(),
             provenance: Vec::new(),
         },
     );
@@ -473,10 +477,12 @@ fn two_entity_cost_snapshot() -> SemanticCatalogSnapshot {
     let entity = |id: &str, fields: Vec<SemanticFieldDef>| EntityDef {
         id: id.into(),
         label: None,
+        labels: BTreeMap::new(),
         versioning: RecordVersioning::Latest,
         extensible: Default::default(),
         keys: Vec::new(),
         fields,
+        constraints: Vec::new(),
         provenance: Vec::new(),
     };
     let binding = |id: &str, target: &str, relation: &str, fields: &[(&str, &str)]| BindingDef {
