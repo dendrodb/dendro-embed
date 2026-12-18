@@ -25,6 +25,19 @@
   `dendro_parse::parse_to_ssa` 解析逻辑 Entity/View 并执行改写后的物理 SQL，物理表始终
   优先；事务开始后语义解析固定在事务起始 active 快照（active 切换不影响进行中的事务）；
   `semantic_rewrite_sql` 可查看改写后的物理 SQL；
+- 真实 SQLite 事务/会话适配器（`SqliteDatabase` / `SqliteSession`，链接系统
+  `libsqlite3`）：`SqliteDatabase::{open,memory}` / `connect` 管理真实连接，
+  `begin`（`BEGIN IMMEDIATE`）/`commit`/`rollback` 与嵌套 `savepoint`/
+  `rollback_to_savepoint`/`release_savepoint` 具备真实 SQLite 原子性与锁语义；
+  语句错误标记事务 aborted（`txn_status() == b'E'`、后续命令 `25P02`），
+  `rollback_to_savepoint` 可恢复事务；`busy_timeout`/并发写锁返回 `40001`，
+  支持跨线程连接；提交数据跨 close/reopen 持久化，drop 未提交连接自动回滚；
+  事务开始固定当前 active 语义快照（`transaction_snapshot_id`），事务中 active 切换
+  不影响运行中事务，新连接/新事务使用新 active，缺失历史快照 fail-closed；
+  `query_semantic_oql`/`query_semantic_odata` 经 `dendro-parse` lowering 到
+  `dendro-ir` 并 emit canonical SQLite SQL 后执行，`query`/`exec` 先校验 SQL 并在
+  物理表缺失时语义重写（物理优先）；`execute_generated_sql` 仅显式执行生成/DDL SQL；
+  详见 `spec/sqlite-adapter.allium` 与 `tests/sqlite_adapter.rs`；
 - Pinned 记录/聚合版本载体：`PinnedVersionStore` 实现 `RecordVersionCarrier`，作为
   与业务表列无关的 sidecar carrier 随 `DatabaseSnapshot` 持久化（字段
   `pinned_versions`）；`pin_current_snapshot(object_id, record_key)` 以当前 active
@@ -50,7 +63,10 @@ assert_eq!(rs.get_string(0, 0).as_deref(), Some("one"));
 
 ## 边界
 
-- 后端是 dendro 自身的 SQL 方言/运行时（不是外部 libsqlite3 / libduckdb 链接）；
+- 纯 Rust `MemorySession` 后端是 dendro 自身的 SQL 方言/运行时（不依赖外部
+  libsqlite3/libduckdb）；`SqliteSession` 是独立的真实 `libsqlite3` 连接/事务适配器
+  （DuckDB 仍为纯 Rust 兼容方言运行时，不链接 libduckdb）；两者均不进入
+  `dendro-gateway`（gateway 保持纯 wire）；
 - 参考会话执行器覆盖常规 DDL/DML/查询/事务/预编译与流式输出；CTE、集合运算、
   窗口、QUALIFY 等尚未实现的查询特性显式 `0A000`；
 - 持久化为 JSON 快照（原子性/并发/大库性能未按生产存储引擎承诺）；

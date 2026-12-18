@@ -1,12 +1,12 @@
-//! Keeps `spec/embed.allium` clean (skipped if `allium` CLI is absent).
+//! Keeps embed Allium specs clean (skipped if `allium` CLI is absent).
 
 use std::process::Command;
 
-const SPEC: &str = "spec/embed.allium";
+const SPECS: [&str; 2] = ["spec/embed.allium", "spec/sqlite-adapter.allium"];
 
-fn allium(command: &str) -> Option<String> {
+fn allium(command: &str, spec: &str) -> Option<String> {
     Command::new("allium")
-        .args([command, SPEC])
+        .args([command, spec])
         .output()
         .ok()
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
@@ -14,16 +14,22 @@ fn allium(command: &str) -> Option<String> {
 
 #[test]
 fn embed_spec_checks_clean() {
-    let Some(text) = allium("check") else {
-        eprintln!("skipping: allium not found");
-        return;
-    };
-    assert!(!text.contains("\"severity\": \"error\""), "{text}");
-    assert!(!text.contains("\"severity\": \"warning\""), "{text}");
-    assert_eq!(
-        allium("analyse")
-            .as_deref()
-            .map(|s| s.contains("\"findings\": []")),
-        Some(true)
-    );
+    let mut found = false;
+    for spec in SPECS {
+        let Some(text) = allium("check", spec) else {
+            eprintln!("skipping: allium not found");
+            return;
+        };
+        found = true;
+        assert!(!text.contains("\"severity\": \"error\""), "{spec}: {text}");
+        assert!(!text.contains("\"severity\": \"warning\""), "{spec}: {text}");
+        assert_eq!(
+            allium("analyse", spec)
+                .as_deref()
+                .map(|s| s.contains("\"findings\": []")),
+            Some(true),
+            "{spec} analyse findings"
+        );
+    }
+    assert!(found);
 }

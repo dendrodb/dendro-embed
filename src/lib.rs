@@ -33,7 +33,9 @@ pub use dendro_ir::semantic::{
 pub use dendro_parse::statement::Dialect;
 mod runtime;
 mod semantic;
+pub mod sqlite_adapter;
 pub use semantic::PinnedVersionStore;
+pub use sqlite_adapter::{SqliteDatabase, SqliteSession};
 pub use runtime::{
     ColumnSnapshot, DatabaseSnapshot, SnapshotType, SnapshotValue, TableSnapshot,
 };
