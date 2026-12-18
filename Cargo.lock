@@ -250,14 +250,14 @@ dependencies = [
 [[package]]
 name = "dendro-ir"
 version = "0.1.0"
-source = "git+https://github.com/dendrodb/dendro-ir.git?rev=fbe49eaca7cfbcf69b6b697fdce8c2a284a46d1a#fbe49eaca7cfbcf69b6b697fdce8c2a284a46d1a"
+source = "git+https://github.com/dendrodb/dendro-ir.git?rev=d8103ac77bece3c650277bdcc15173a42c198124#d8103ac77bece3c650277bdcc15173a42c198124"
 dependencies = [
  "arrow-array",
  "arrow-ipc",
  "arrow-schema",
  "arrow-select",
  "raft",
- "raft-proto 0.7.0 (git+https://github.com/dendrodb/dendro-ir.git?rev=fbe49eaca7cfbcf69b6b697fdce8c2a284a46d1a)",
+ "raft-proto 0.7.0 (git+https://github.com/dendrodb/dendro-ir.git?rev=d8103ac77bece3c650277bdcc15173a42c198124)",
  "rustls",
  "rustls-pemfile",
  "serde",
@@ -268,7 +268,7 @@ dependencies = [
 [[package]]
 name = "dendro-parse"
 version = "0.1.0"
-source = "git+https://github.com/dendrodb/dendro-parse.git?rev=e85794c677cc42ebc15ca594460d09ec0620a3d0#e85794c677cc42ebc15ca594460d09ec0620a3d0"
+source = "git+https://github.com/dendrodb/dendro-parse.git?rev=034cc64f110493702b451ec36325b38447d2d0ec#034cc64f110493702b451ec36325b38447d2d0ec"
 dependencies = [
  "dendro-ir",
  "dendro-peg-rust-parser",
@@ -641,7 +641,7 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 [[package]]
 name = "raft"
 version = "0.7.0"
-source = "git+https://github.com/dendrodb/dendro-ir.git?rev=fbe49eaca7cfbcf69b6b697fdce8c2a284a46d1a#fbe49eaca7cfbcf69b6b697fdce8c2a284a46d1a"
+source = "git+https://github.com/dendrodb/dendro-ir.git?rev=d8103ac77bece3c650277bdcc15173a42c198124#d8103ac77bece3c650277bdcc15173a42c198124"
 dependencies = [
  "bytes",
  "fxhash",
@@ -670,7 +670,7 @@ dependencies = [
 [[package]]
 name = "raft-proto"
 version = "0.7.0"
-source = "git+https://github.com/dendrodb/dendro-ir.git?rev=fbe49eaca7cfbcf69b6b697fdce8c2a284a46d1a#fbe49eaca7cfbcf69b6b697fdce8c2a284a46d1a"
+source = "git+https://github.com/dendrodb/dendro-ir.git?rev=d8103ac77bece3c650277bdcc15173a42c198124#d8103ac77bece3c650277bdcc15173a42c198124"
 dependencies = [
  "bytes",
  "protobuf",
@@ -762,7 +762,7 @@ dependencies = [
 [[package]]
 name = "rustls"
 version = "0.23.47"
-source = "git+https://github.com/dendrodb/dendro-ir.git?rev=fbe49eaca7cfbcf69b6b697fdce8c2a284a46d1a#fbe49eaca7cfbcf69b6b697fdce8c2a284a46d1a"
+source = "git+https://github.com/dendrodb/dendro-ir.git?rev=d8103ac77bece3c650277bdcc15173a42c198124#d8103ac77bece3c650277bdcc15173a42c198124"
 dependencies = [
  "once_cell",
  "ring",
@@ -775,7 +775,7 @@ dependencies = [
 [[package]]
 name = "rustls-pemfile"
 version = "2.2.0"
-source = "git+https://github.com/dendrodb/dendro-ir.git?rev=fbe49eaca7cfbcf69b6b697fdce8c2a284a46d1a#fbe49eaca7cfbcf69b6b697fdce8c2a284a46d1a"
+source = "git+https://github.com/dendrodb/dendro-ir.git?rev=d8103ac77bece3c650277bdcc15173a42c198124#d8103ac77bece3c650277bdcc15173a42c198124"
 dependencies = [
  "rustls-pki-types",
 ]
