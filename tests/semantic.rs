@@ -155,6 +155,7 @@ fn snapshot(
                 ("order_no".into(), binding_field(order_column)),
                 ("tenant_id".into(), binding_field(tenant_column)),
             ]),
+            field_groups: Vec::new(),
             write: None,
             annotations: BTreeMap::new(),
             provenance: Vec::new(),
@@ -495,6 +496,7 @@ fn two_entity_cost_snapshot() -> SemanticCatalogSnapshot {
             .iter()
             .map(|(field, column)| ((*field).to_string(), binding_field(column)))
             .collect(),
+        field_groups: Vec::new(),
         write: None,
         annotations: BTreeMap::new(),
         provenance: Vec::new(),
