@@ -5,7 +5,7 @@
 
 mod common;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use dendro_embed::{MysqlConfig, MysqlDatabase, QueryResult, SqlValue};
@@ -50,6 +50,8 @@ fn open_live(label: &str) -> Option<(MysqlDatabase, MysqlConfig)> {
         Err(error) => panic!("open real MySQL failed ({label}): {error}"),
     }
 }
+
+static MYSQL_LIVE_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 fn unique_suffix() -> String {
     let nanos = SystemTime::now()
@@ -128,6 +130,7 @@ fn mysql_unreachable_server_fails_closed() {
 
 #[test]
 fn real_mysql_transactions_savepoints_rollback_and_recovery() {
+    let _guard = MYSQL_LIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let Some((db, config)) = open_live("txn") else {
         return;
     };
@@ -251,6 +254,7 @@ fn real_mysql_transactions_savepoints_rollback_and_recovery() {
 
 #[test]
 fn real_mysql_concurrency_lock_and_retry() {
+    let _guard = MYSQL_LIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let Some((db, _config)) = open_live("lock") else {
         return;
     };
@@ -319,6 +323,7 @@ fn real_mysql_concurrency_lock_and_retry() {
 
 #[test]
 fn real_mysql_pins_semantic_snapshot_and_lowers_queries() {
+    let _guard = MYSQL_LIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let Some((db, _config)) = open_live("semantic") else {
         return;
     };

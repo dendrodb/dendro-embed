@@ -6,17 +6,19 @@
 mod common;
 
 use std::fs;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use dendro_embed::{DuckdbConfig, DuckdbDatabase, QueryResult, SqlValue};
 
 use common::{snapshot, MapProvider};
 
+static DUCKDB_TEST_LOCK: Mutex<()> = Mutex::new(());
+
 fn test_config() -> DuckdbConfig {
     DuckdbConfig::new()
         .with_threads(1)
-        .with_memory_limit("32MB")
+        .with_memory_limit("128MB")
         .with_preserve_insertion_order(true)
 }
 
@@ -73,6 +75,7 @@ fn text_column(result: &QueryResult, column: usize) -> Vec<String> {
 
 #[test]
 fn real_duckdb_transactions_rollback_unsupported_savepoints_and_recovery() {
+    let _guard = DUCKDB_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let Some(db) = open_memory() else {
         return;
     };
@@ -198,6 +201,7 @@ fn real_duckdb_transactions_rollback_unsupported_savepoints_and_recovery() {
 
 #[test]
 fn real_duckdb_concurrency_and_conflict() {
+    let _guard = DUCKDB_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let Some(db) = open_memory() else {
         return;
     };
@@ -256,6 +260,7 @@ fn real_duckdb_concurrency_and_conflict() {
 
 #[test]
 fn real_duckdb_pins_semantic_snapshot_and_lowers_queries() {
+    let _guard = DUCKDB_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let Some(db) = open_memory() else {
         return;
     };
