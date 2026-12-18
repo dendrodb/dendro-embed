@@ -73,6 +73,7 @@ fn binding_field(column: &str) -> BindingFieldDef {
         expr: None,
         json_path: None,
         join: None,
+        members: BTreeMap::new(),
     }
 }
 
