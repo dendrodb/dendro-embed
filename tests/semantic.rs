@@ -13,6 +13,7 @@ use dendro_ir::semantic::{
     AggregateDef, BindingDef, BindingFieldDef, BindingScope, EntityDef, PolicyDef, PolicyEffect,
     SemanticExpr, SemanticFieldDef,
 };
+use dendro_ir::semantic::AggregateDeletePolicy;
 
 struct MapProvider {
     active: Arc<SemanticCatalogSnapshot>,
@@ -130,6 +131,9 @@ fn snapshot(
             label: None,
             root: "entity:sales.order".into(),
             extensible: Default::default(),
+            delete_policy: AggregateDeletePolicy::Cascade,
+            soft_delete_field: None,
+            soft_delete_value: None,
             members: Vec::new(),
             provenance: Vec::new(),
         },
